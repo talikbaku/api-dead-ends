@@ -19,7 +19,7 @@ npx api-dead-ends init          # CLI: scans your repo and writes the next steps
 npm install -g api-dead-ends    # or install it globally
 ```
 
-Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin install api-dead-ends@api-dead-ends-marketplace` · MCP clients: `npx -y api-dead-ends@0.4.0 mcp` ([setup](#ai-agents-mcp-utcp)) · also in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.talikbaku/api-dead-ends`.
+Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin install api-dead-ends@api-dead-ends-marketplace` · MCP clients: `npx -y api-dead-ends@0.4.0 mcp` ([setup for Claude Desktop, Cursor, VS Code, Windsurf, Codex, Gemini CLI, Zed](#ai-agents-mcp-utcp)) · also in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.talikbaku/api-dead-ends`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/report-dark.svg">
@@ -174,11 +174,92 @@ From the synthetic demo in [`examples/`](examples/) — [full report](examples/r
 
 The marketplace entry installs the plugin from the release tag (`v0.4.0`), not from the main branch.
 
-**Cursor, VS Code, Windsurf, Claude Desktop** — any MCP client:
+**Any MCP client** — pick yours (same local server everywhere; it runs on your machine under your user, nothing is hosted):
+
+<details>
+<summary><b>Claude Code</b></summary>
+
+The plugin above is the easiest. MCP server only, in every project:
+
+```bash
+claude mcp add --scope user ade -- npx -y api-dead-ends@0.4.0 mcp
+```
+
+</details>
+<details>
+<summary><b>Claude Desktop</b></summary>
+
+Settings → Developer → Edit Config (`claude_desktop_config.json`), then restart:
 
 ```json
 { "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
 ```
+
+</details>
+<details>
+<summary><b>Cursor</b></summary>
+
+`~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
+
+```json
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
+```
+
+</details>
+<details>
+<summary><b>VS Code (Copilot agent mode)</b></summary>
+
+`.vscode/mcp.json` in your project — note the key is `servers`:
+
+```json
+{ "servers": { "ade": { "type": "stdio", "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
+```
+
+</details>
+<details>
+<summary><b>Windsurf</b></summary>
+
+`~/.codeium/windsurf/mcp_config.json`:
+
+```json
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
+```
+
+</details>
+<details>
+<summary><b>Codex CLI</b></summary>
+
+`~/.codex/config.toml`:
+
+```toml
+[mcp_servers.ade]
+command = "npx"
+args = ["-y", "api-dead-ends@0.4.0", "mcp"]
+```
+
+</details>
+<details>
+<summary><b>Gemini CLI</b></summary>
+
+`~/.gemini/settings.json` (all projects) or `.gemini/settings.json` (one project):
+
+```json
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
+```
+
+</details>
+<details>
+<summary><b>Zed</b></summary>
+
+`settings.json`:
+
+```json
+{ "context_servers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
+```
+
+</details>
+
+Always keep the version pinned (`@0.4.0`), never a bare `npx api-dead-ends`. On Windows, if the client cannot start `npx`, use `"command": "cmd", "args": ["/c", "npx", "-y", "api-dead-ends@0.4.0", "mcp"]`. The server is called `ade` everywhere, so tool names match the Claude Code plugin.
 
 Seven tools: `detect_project`, `setup_plan`, `build_query`, `spec_from_routes`, `analyze_usage` read inside the working directory; `init` and `write_report` write only `api-dead-ends.config.json` and files under `.api-dead-ends/` (never your code, never an existing file outside it).
 
