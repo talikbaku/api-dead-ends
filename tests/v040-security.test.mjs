@@ -51,7 +51,7 @@ test('maskText: long lines are cut before the patterns run (no quadratic time)',
 test('cleanText strips bidi, zero-width and BOM characters, the same set as maskText', () => {
   const evil = 'a‮b⁦c​d﻿e f\u0007g\u0085h';
   assert.equal(cleanText(evil), 'abcdefgh');
-  const one = new RegExp(UNSAFE.source);
+  const one = new RegExp(UNSAFE.source, 'u');
   const all = [...Array.from({ length: 0x3000 }, (_, i) => String.fromCharCode(i)), '\ufeff'].filter((c) => one.test(c));
   for (const c of all) {
     assert.equal(cleanText(`x${c}y`), 'xy', `cleanText keeps U+${c.charCodeAt(0).toString(16)}`);
@@ -281,4 +281,64 @@ test('spec from-routes CLI: no unrecognised line is echoed', () => {
   assert.ok(!(r.stdout + r.stderr).includes('hunter2'));
   assert.ok(!readFileSync(join(dir, 'openapi.json'), 'utf8').includes('hunter2'));
   assert.ok(existsSync(join(dir, 'openapi.json')));
+});
+
+// ---------- 0.4.0 release review fixes ----------
+
+test('review: maskText stays fast on crafted 4 KB lines (no backtracking on secret-key runs)', () => {
+  for (const unit of ['otp-', 'pwd-', 'pwd-a-', 'password-', 'a-', 'a.', 'a1-', 'a@', 'http://', 'token_']) {
+    const line = unit.repeat(Math.ceil(4096 / unit.length)).slice(0, 4096);
+    for (const x of [line, `${line}=x`, `password=${line}`, `x ${line}@b.example.test`, `"${line}"=>"v"`]) {
+      const t = performance.now();
+      maskText(x);
+      const ms = performance.now() - t;
+      assert.ok(ms < 50, `${unit}: ${ms.toFixed(1)} ms`);
+    }
+  }
+});
+
+test('review: secrets inside lists, objects, form fields and URL-encoded pairs are masked', () => {
+  for (const [line, secret] of [
+    ["<QueryDict: {'password': ['S3cretPw!']}>", 'S3cretPw'],
+    ["{ password: [ 'S3cretPw!' ] }", 'S3cretPw'],
+    ['password=[Summer!Pw] next', 'Summer'],
+    ['token={abc def} ok', 'abc def'],
+    ['user[password]=hunter2&x=1', 'hunter2'],
+    ['password%3Dhunter2', 'hunter2'],
+    ['session: [ "a", "b" ]', '"a"'],
+  ]) assert.ok(!maskText(line).includes(secret), `${line} → ${maskText(line)}`);
+  assert.equal(maskText("{'password': ['x'], 'user': ['maple']}"), "{'password': [{secret}], 'user': ['maple']}");
+  assert.equal(maskText('Auth::Error raised'), 'Auth::Error raised');
+});
+
+test('review: Unicode tag characters and other invisible format characters are stripped', () => {
+  for (const c of ['\u{E0041}', '\u{E007F}', '؜', '᠎', '￹', '￻']) {
+    assert.equal(cleanText(`a${c}b`), 'ab', `U+${c.codePointAt(0).toString(16)}`);
+    assert.ok(!maskText(`x${c}y`).includes(c));
+  }
+});
+
+test('review: a mount line never turns config text into a route; paths with @ are dropped', () => {
+  const r = parseRoutesDetailed('mounted /x #<Foo cfg GET /pw@cache.example.test:6379/1>\nGET /a/user@host\nusers GET /users(.:format) users#index');
+  assert.deepEqual(r.routes, [{ method: 'ANY', path: '/x' }, { method: 'GET', path: '/users' }]);
+  assert.equal(r.skipped, 1);
+});
+
+test('review: the UTCP manual uses bare placeholders (the client quotes them)', async () => {
+  const { utcpManual } = await import('../src/utcp.mjs');
+  const cmds = utcpManual().tools.map((t) => t.tool_call_template.commands[0].command);
+  for (const c of cmds) {
+    assert.doesNotMatch(c, /'UTCP_ARG_/);
+    assert.match(c, /(^|\s)UTCP_ARG_\w+_UTCP_END(\s|$)/);
+  }
+});
+
+test('review: fetch elasticsearch refuses a non-http URL and an API key over plain http', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-es-'));
+  const env = { ...process.env, API_DEAD_ENDS_NO_NODE_NOTE: '1' };
+  const ftp = spawnSync(process.execPath, [BIN, 'fetch', 'elasticsearch', '--url', 'ftp://es.example.test', '--index', 'logs-*'], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(ftp.status, 2); assert.match(ftp.stderr, /http:\/\/ or https:\/\//);
+  const plain = spawnSync(process.execPath, [BIN, 'fetch', 'elasticsearch', '--url', 'http://es.example.test:9200', '--index', 'logs-*'], { cwd: dir, encoding: 'utf8', env: { ...env, ES_API_KEY: 'k' } });
+  assert.equal(plain.status, 2); assert.match(plain.stderr, /clear text/);
+  assert.doesNotMatch(plain.stderr, /\bk\b.*\bk\b/);
 });

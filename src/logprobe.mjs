@@ -325,16 +325,6 @@ export function httpRequest(url, o) {
   });
 }
 
-/** Node versions whose Brotli decoder has CVE-2026-111497 (fixed in 22.23.5 and 24.22.3). @param {string} [v] */
-export function nodeHasBrotliBug(v = process.versions.node) {
-  const [a, b, c] = v.split('.').map(Number);
-  const lt = (/** @type {number[]} */ x) => b < x[0] || (b === x[0] && c < x[1]);
-  if (a < 22 || a === 23) return true;
-  if (a === 22) return lt([23, 5]);
-  if (a === 24) return lt([22, 3]);
-  return false;
-}
-
 /** Short, safe error code for the manifest (no messages: they may carry URLs or internals). @param {any} e */
 function errCode(e) {
   if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'timeout';

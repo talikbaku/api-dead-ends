@@ -25,6 +25,7 @@ import { e2eCoverage } from './e2e.mjs';
 import { envelope } from './envelope.mjs';
 import { PassThrough } from 'node:stream';
 import { writeSafe } from './safewrite.mjs';
+import { nodeSecurityNote } from './nodecheck.mjs';
 import * as es from './adapters/elasticsearch.mjs';
 import { NPX, VERSION } from './dist.mjs';
 import { datadog, appinsights, prometheus, loki, cloudwatch, victorialogs } from './adapters/others.mjs';
@@ -312,7 +313,7 @@ export function serve(io = {}) {
   const output = io.output || process.stdout;
   const log = io.log || ((s) => process.stderr.write(`[api-dead-ends mcp] ${s}\n`));
   // Once per server process, on stderr (stdout carries protocol messages only).
-  if (Number(process.versions.node.split('.')[0]) < 22 && !process.env.API_DEAD_ENDS_NO_NODE_NOTE) log(`Note: Node ${process.versions.node} is end-of-life and misses recent security fixes; Node 22 or 24 is recommended.`);
+  if (!process.env.API_DEAD_ENDS_NO_NODE_NOTE) { const n = nodeSecurityNote(); if (n) log(n); }
   const send = (/** @type {any} */ m) => output.write(JSON.stringify(m) + '\n');
   const rl = createInterface({ input, terminal: false });
   let pending = 0;

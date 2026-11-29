@@ -2,13 +2,15 @@
 // UTCP manual: lets UTCP clients call this CLI directly, without an MCP server.
 // Format per the UTCP CLI plugin docs: tools[].tool_call_template = { call_template_type: "cli", commands: [...] },
 // arguments substituted via UTCP_ARG_<name>_UTCP_END. Tested with utcp 1.2.0 + utcp-cli 1.1.5 (Python).
+// Requires utcp-cli >= 1.1.3: it substitutes each placeholder as a quoted environment variable ("$VAR" in bash,
+// ${env:VAR} in PowerShell). Older clients pasted values into the shell line (GHSA-33p6-5jxp-p3x4).
 
 import { fileURLToPath } from 'node:url';
 import { VERSION } from './dist.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/api-dead-ends.mjs', import.meta.url));
-// Arguments are single-quoted; values containing a single quote are not supported (experimental).
-const arg = (/** @type {string} */ n) => `'UTCP_ARG_${n}_UTCP_END'`;
+// Bare placeholders: the client quotes them. Wrapping them in our own quotes would undo the client's quoting.
+const arg = (/** @type {string} */ n) => `UTCP_ARG_${n}_UTCP_END`;
 
 export function utcpManual() {
   const cmd = `node "${BIN}"`;

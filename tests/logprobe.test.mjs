@@ -1,3 +1,4 @@
+import { nodeSecurityStatus, nodeSecurityNote } from '../src/nodecheck.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -11,7 +12,7 @@ import { Readable } from 'node:stream';
 import { loadSpec } from '../src/spec.mjs';
 import {
   sendProbes, planProbes, scanStream, verdicts, verdictsToMarkdown, markerOf, checkTarget, searchHints,
-  looksLikeStaging, stagingGate, specBasePath, parseHeader, planToText, httpRequest, nodeHasBrotliBug,
+  looksLikeStaging, stagingGate, specBasePath, parseHeader, planToText, httpRequest,
   hostClass, isLoopbackHost, checkManifest, hasDotSegment,
 } from '../src/logprobe.mjs';
 
@@ -591,8 +592,12 @@ test('logging-probe send: uses node:http, never decompresses a Brotli body; Node
     const m = await sendProbes({ url: `http://127.0.0.1:${hang.address().port}`, spec: loadSpec({ openapi: '3.0.0', info: { title: 't', version: '1' }, paths: { '/a': { get: {} } } }), rate: 50, timeoutMs: 200, run: 'abc123ef' });
     assert.equal(m.probes[0].error, 'timeout');
   } finally { hang.closeAllConnections(); await new Promise((r) => hang.close(r)); }
-  for (const v of ['20.19.0', '22.23.4', '22.11.0', '24.22.2', '23.1.0']) assert.ok(nodeHasBrotliBug(v), v);
-  for (const v of ['22.23.5', '22.24.0', '24.22.3', '24.23.0', '26.0.0']) assert.ok(!nodeHasBrotliBug(v), v);
+  for (const v of ['20.19.0', '23.1.0', '25.2.0']) assert.equal(nodeSecurityStatus(v), 'eol', v);
+  for (const v of ['22.23.4', '22.11.0', '24.22.2', '24.22.1', '26.0.0', '26.12.1', '26.13.0']) assert.equal(nodeSecurityStatus(v), 'old', v);
+  for (const v of ['22.23.5', '22.24.0', '24.22.3', '24.23.0', '26.13.1', '26.14.0', '27.0.0']) assert.equal(nodeSecurityStatus(v), '', v);
+  assert.match(nodeSecurityNote('20.18.0'), /end-of-life.*22\.23\.5 \/ 24\.22\.3 \/ 26\.13\.1/);
+  assert.match(nodeSecurityNote('24.22.1'), /misses Node\.js security fixes/);
+  assert.equal(nodeSecurityNote('24.22.3'), '');
 });
 
 test('check-logging (the mirror name) is not a command: points to logging-probe', async () => {

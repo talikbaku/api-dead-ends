@@ -36,18 +36,70 @@ export function pickLevelField(agg) {
 const ERROR_LEVEL_RE = 'err|error|fatal|crit|critical|alert|emerg|emergency|panic|severe';
 const WARN_LEVEL_RE = `warn|warning|${ERROR_LEVEL_RE}`;
 
-// Key names whose values are secrets. Matched as a whole key or as part of one (db_password, x-api-key).
-const SECRET_KEY = String.raw`[\w-]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|secret_key_base|auth|authorization|session|cookie|credentials?|otp)[\w-]*|pass|pin`;
-// key => "value" (Ruby inspect / hash-rocket), with the key quoted, bare or as a :symbol; quoted value
-const ROCKET_Q = new RegExp(String.raw`(:?["']?)\b(${SECRET_KEY})\b\1(\s*=>\s*)(["'])(?:\\.|(?!\4)[^\\])*\4`, 'gi');
-// key => value without quotes, up to , } ) ] or space
-const ROCKET_U = new RegExp(String.raw`(:?["']?)\b(${SECRET_KEY})\b\1(\s*=>\s*)(?!["'{])[^\s,}\])]+`, 'gi');
-// "key":"value" inside escaped JSON (a JSON string logged inside another JSON message)
-const ESC_JSON = new RegExp(String.raw`(\\["'])(${SECRET_KEY})\1(\s*:\s*)\\(["'])(?:(?!\\\4).)*\\\4`, 'gi');
-// key: "quoted value with spaces", key='x y', "key": "v" — the whole quoted value
-const KV_Q = new RegExp(String.raw`\b(${SECRET_KEY})(["']?\s*[=:](?!>)\s*)(["'])(?:\\.|(?!\3)[^\\])*\3`, 'gi');
-// key=value / key: value without quotes, up to a separator
-const KV_U = new RegExp(String.raw`\b(${SECRET_KEY})(["']?\s*[=:](?!>)\s*)(?!["'{\[])(?:(?:bearer|basic)\s+)?[^\s"'&,;)}\]]+\}?`, 'gi');
+// Key names whose values are secrets, matched as a whole key or as part of one (db_password, x-api-key,
+// user[password]). Keys are cut to 64 characters by the scanner below and tested with this anchored check, so no
+// pattern ever starts with an unbounded run (a 4 KB line of "otp-otp-…" stays linear).
+const SECRET_PART = /(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|session|cookie|credential|otp)/i;
+const SECRET_WORD = /^(?:pass|pin)$/i;
+/** @param {string} k */
+const isSecretKey = (k) => SECRET_PART.test(k) || SECRET_WORD.test(k);
+// key, optional closing quote (also \" inside escaped JSON) or ] (user[password]), then => = : or %3D
+const KEY_SEP = /(?<![\w-])([\w-]{1,64})(?:\\?["'])?\]?\s*(?:=>|=|:(?![:\/])|%3[Dd])\s*/g;
+const MAX_VALUE = 200;
+
+/**
+ * End index (exclusive) of a secret value starting at `i`, and how to rebuild it.
+ * Quoted ("x y", 'x', \"x\"): up to the matching quote. List or object ([…], {…}): up to the matching bracket.
+ * Otherwise up to a separator, with an optional "Bearer "/"Basic " prefix. Never more than MAX_VALUE characters.
+ * @param {string} s @param {number} i @returns {{ end: number, open: string, close: string } | null}
+ */
+function valueAt(s, i) {
+  const cap = Math.min(s.length, i + MAX_VALUE);
+  const c = s[i];
+  if (c === '\\' && (s[i + 1] === '"' || s[i + 1] === "'")) {
+    const q = s.slice(i, i + 2);
+    const j = s.indexOf(q, i + 2);
+    const end = j >= 0 && j < cap ? j : cap;
+    return { end: j >= 0 && j < cap ? end + 2 : end, open: q, close: j >= 0 && j < cap ? q : '' };
+  }
+  if (c === '"' || c === "'") {
+    let j = i + 1;
+    while (j < cap && s[j] !== c) j += s[j] === '\\' ? 2 : 1;
+    return j < cap ? { end: j + 1, open: c, close: c } : { end: cap, open: c, close: '' };
+  }
+  if (c === '[' || c === '{') {
+    let depth = 0; let j = i;
+    for (; j < cap; j++) {
+      const ch = s[j];
+      if (ch === '[' || ch === '{') depth++;
+      else if (ch === ']' || ch === '}') { depth--; if (depth === 0) break; }
+    }
+    return j < cap ? { end: j + 1, open: c, close: s[j] } : { end: cap, open: c, close: '' };
+  }
+  const pre = /^(?:bearer|basic)\s+/i.exec(s.slice(i, i + 10));
+  let j = i + (pre ? pre[0].length : 0);
+  const from = j;
+  while (j < cap && !/[\s"'&,;)}\]]/.test(s[j])) j++;
+  if (j === from) return null;
+  if (s[j] === '}' && s.lastIndexOf('{', j) >= from) j++; // "{secret}" left by the bearer pass
+  return { end: j, open: '', close: '' };
+}
+
+/** Replace the values of secret-looking keys. Linear in the line length. @param {string} s */
+function maskKeyValues(s) {
+  let out = ''; let last = 0; let m;
+  KEY_SEP.lastIndex = 0;
+  while ((m = KEY_SEP.exec(s))) {
+    const vStart = m.index + m[0].length;
+    if (!isSecretKey(m[1]) || vStart >= s.length) continue;
+    const v = valueAt(s, vStart);
+    if (!v) continue;
+    out += s.slice(last, vStart) + v.open + '{secret}' + v.close;
+    last = v.end;
+    KEY_SEP.lastIndex = Math.max(v.end, KEY_SEP.lastIndex);
+  }
+  return out + s.slice(last);
+}
 
 /**
  * Mask what identifies people, objects or secrets; keep the shape of the message.
@@ -62,19 +114,15 @@ export function maskText(s) {
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----.*/g, '{pem}')
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '{jwt}')
     .replace(/\b(bearer|basic)\s+[\w.~+\/=-]+/gi, '$1 {secret}')
-    .replace(ROCKET_Q, '$1$2$1$3$4{secret}$4')
-    .replace(ROCKET_U, '$1$2$1$3{secret}')
-    .replace(ESC_JSON, '$1$2$1$3\\$4{secret}\\$4')
-    .replace(KV_Q, '$1$2$3{secret}$3')
-    .replace(KV_U, '$1$2{secret}')
-    .replace(/\b[a-z][\w+.-]*:\/\/[^\s\/@]+@/gi, (m) => m.replace(/\/\/[^\s\/@]+@/, '//{user}@'))
+    .replace(/^[\s\S]*$/, (x) => maskKeyValues(x))
+    .replace(/(?<![\w+.-])[a-z][\w+.-]{0,30}:\/\/[^\s\/@]{1,200}@/gi, (m) => m.replace(/\/\/[^\s\/@]+@/, '//{user}@'))
     .replace(/\?[^\s"']+/g, '?{query}')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '{uuid}')
-    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '{email}')
+    .replace(/(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,253}\.[\w.]+/g, '{email}')
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '{ip}')
     .replace(/\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{0,4}\b/gi, (m) => (/[0-9]/.test(m) && m.split(':').length > 3 ? '{ip}' : m))
     .replace(/=\(([^)]*)\)/g, '=({value})')
-    .replace(/\b(?=[A-Za-z0-9_-]{16,}\b)(?=[A-Za-z_-]*\d)(?=\d*[A-Za-z])[A-Za-z0-9_-]+/g, '{token}')
+    .replace(/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, (t) => (/\d/.test(t) && /[A-Za-z]/.test(t) ? '{token}' : t))
     .replace(/\d{3,}/g, '{n}')
     .slice(0, 200);
 }

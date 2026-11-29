@@ -27,7 +27,7 @@ The numbers never depend on AI. If you want an assistant to help read results an
       "commands": [{ "command": "npx -y api-dead-ends@0.4.0 utcp" }] }] }
   ```
 
-  Tools: `detect_project`, `setup_plan`, `build_query`, `spec_from_routes`, `analyze_usage` (same as MCP). Arguments are passed single-quoted; values containing a single quote are not supported. Tested with the UTCP Python client (utcp 1.2.0, utcp-cli 1.1.5): discovery and calls work.
+  Tools: `detect_project`, `setup_plan`, `build_query`, `spec_from_routes`, `analyze_usage` (same as MCP). Requires **utcp-cli 1.1.3 or newer**: it passes each argument as a quoted environment variable (bash and PowerShell). Older versions pasted arguments into the shell command line (GHSA-33p6-5jxp-p3x4); do not use them. Tested with the UTCP Python client (utcp 1.2.0, utcp-cli 1.1.5): discovery and calls work.
 - `init` with "AI: instructions file" writes `.api-dead-ends/AGENT.md` with the rules for assistants: never treat "not seen" as dead, never send raw logs, never call non-GET endpoints in production.
 
 ## Tools

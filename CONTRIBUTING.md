@@ -15,7 +15,7 @@ Never paste raw logs, tokens, IPs, hostnames or customer data. Use synthetic dat
 ## Development
 
 - Setup: `git clone` the repo, then `npm test`. There is nothing to install: no runtime dependencies.
-- Node.js 20+ (22 or 24 recommended). Zero runtime dependencies — please keep it that way; ask in an issue first if you think one is needed.
+- Node.js 20+ (22, 24 or 26 recommended). Zero runtime dependencies — please keep it that way; ask in an issue first if you think one is needed.
 - ESM, `// @ts-check` with JSDoc types, tests with the built-in `node --test`.
 - Run the tests: `npm test`. CI runs them on Node 20, 22 and 24.
 - Values from traffic (paths, methods, statuses) are **untrusted**: they must never reach code, shell commands, Markdown or HTML unescaped. See [SECURITY.md](docs/SECURITY.md).

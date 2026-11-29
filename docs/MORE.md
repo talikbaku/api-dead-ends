@@ -114,7 +114,7 @@ A gateway logs every host it serves. Mixing them makes other apps' endpoints loo
 
 #### What is not masked
 
-Masking covers UUIDs, numbers, e-mails, IPs, JWTs, bearer/basic credentials, PEM private keys, URL query strings, long mixed tokens, and values of secret-looking keys (`password`, `token`, `secret`, `api_key`, `session`, `cookie`… in `key=value`, `key: value`, quoted values, JSON, escaped JSON and Ruby `"key"=>"value"` form). It does **not** cover:
+Masking covers UUIDs, numbers, e-mails, IPs, JWTs, bearer/basic credentials, PEM private keys, URL query strings, long mixed tokens, and values of secret-looking keys (`password`, `token`, `secret`, `api_key`, `session`, `cookie`… in `key=value`, `key: value`, quoted values, list or object values, `user[password]=`, `password%3D`, JSON, escaped JSON and Ruby `"key"=>"value"` form). It does **not** cover:
 
 - names, titles and other free text written by users;
 - destination URLs and paths inside messages (only their query strings are cut);

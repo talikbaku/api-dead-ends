@@ -46,7 +46,7 @@ export function toOpenApiPath(p) {
 // A route path after normalising: plain URL path characters only. Anything else (a query string, a URL with a
 // scheme, quotes, spaces, "=") is not a route — e.g. the config that `rails routes` prints for a mounted app,
 // which can hold a Redis URL with its password. Such entries are dropped and counted, never kept or echoed.
-const ROUTE_PATH = /^\/[A-Za-z0-9_.~{}*%:@+!$\/-]*$/;
+const ROUTE_PATH = /^\/[A-Za-z0-9_.~{}*%:+!$\/-]*$/; // no '@': user@host is a credential, not a route
 // Header and separator lines of the frameworks' route listings (not counted as unrecognised).
 const HEADER = /^(?:Prefix\s+Verb\s+URI|Verb\s+URI|Method\s+URI|Domain\s+Method|URI\s+Pattern|Routes for\b|[-=+|\s]+$|Name\s+Method|-{3,})/i;
 
@@ -100,6 +100,9 @@ export function parseRoutesDetailed(text) {
     }
     // Gin debug: [GIN-debug] GET /x --> handler
     if ((m = line.match(/\[GIN(?:-debug)?\]\s+(\w+)\s+(\S+)\s+-->/))) { add(m[1], m[2]); continue; }
+    // Rails mounted app: "name  /path  #<Engine ...>" or "name  /path  Some::Engine" — the path only, never the
+    // rest. Checked before "METHOD /path anywhere", so text inside the mount's config can never become a route.
+    if ((m = line.match(/^(?:([\w-]+)\s+)?(\/\S*)\s+(?:#<|[A-Z]\w*(?:::\w+)+)/)) && !METHODS.includes(String(m[1] || '').toUpperCase())) { add('ANY', m[2]); continue; }
     // Rails / plain "METHOD /path" anywhere in the line
     if ((m = line.match(/\b((?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|ANY)(?:\s*[|,]\s*(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD))*)\s+(\/\S*)/))) {
       const ms = m[1].split(/[|,]/).map((x) => x.trim()).filter((x) => x !== 'OPTIONS' && !(x === 'HEAD' && /GET/.test(m[1])));
@@ -108,8 +111,6 @@ export function parseRoutesDetailed(text) {
     }
     // Django show_urls: "/path/<int:pk>/\tview\tname" — no method known
     if ((m = line.match(/^(\^?\/?[\w^][^\s]*\/?)(\s|$)/)) && /\//.test(m[1])) { add('ANY', m[1]); continue; }
-    // Rails mounted app: "name  /path  #<Engine ...>" or "name  /path  Some::Engine" — the path only, never the rest
-    if ((m = line.match(/^[\w-]+\s+(\/\S*)\s+(?:#<|[A-Z]\w*(?:::\w+)+)/))) { add('ANY', m[1]); continue; }
     skipped++;
   }
   return { routes: dedupe(out), skipped };

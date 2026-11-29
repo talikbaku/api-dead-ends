@@ -18,6 +18,7 @@ import { dataOnlyReport } from '../src/envelope.mjs';
 import { toMarkdown, toJson, toTerminal } from '../src/report.mjs';
 import { toHtml } from '../src/html.mjs';
 import { writeSafe } from '../src/safewrite.mjs';
+import { nodeSecurityNote } from '../src/nodecheck.mjs';
 import { computeWindows } from '../src/windows.mjs';
 import { makeBaseline, compareBaseline } from '../src/baseline.mjs';
 import * as es from '../src/adapters/elasticsearch.mjs';
@@ -165,9 +166,10 @@ const SOURCES = {
 
 const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const cmd0 = pos[0];
-// Node 20 is end-of-life: the risk is its network stack, so the note is shown only for commands that talk to the network.
+// Node without the latest security release (Node 20 is end-of-life): the risk is its network stack (fetch,
+// Brotli, TLS), so the note is shown only for commands that talk to the network.
 const NETWORK_CMD = cmd0 === 'fetch' || cmd0 === 'probe' || (cmd0 === 'logging-probe' && pos[1] === 'send');
-if (NETWORK_CMD && Number(process.versions.node.split('.')[0]) < 22 && !process.env.API_DEAD_ENDS_NO_NODE_NOTE) process.stderr.write(`Note: Node ${process.versions.node} is end-of-life and misses recent security fixes; Node 22 or 24 is recommended (API_DEAD_ENDS_NO_NODE_NOTE=1 hides this note).\n`);
+if (NETWORK_CMD && !process.env.API_DEAD_ENDS_NO_NODE_NOTE) { const n = nodeSecurityNote(); if (n) process.stderr.write(`${n} (API_DEAD_ENDS_NO_NODE_NOTE=1 hides this note)\n`); }
 // Shared flag checks (exit 2 on bad values).
 {
   const bad = (/** @type {string} */ m) => { console.error(`Error: ${m}`); process.exit(2); };
@@ -438,7 +440,6 @@ if (cmd0 === 'logging-probe') {
       try { await mkdir(dirname(out), { recursive: true }); await access(dirname(out), fsConstants.W_OK); }
       catch (e) { fail(`Error: cannot write -o ${lp.clean(out)}: ${err(e)} — nothing sent.`); }
     }
-    if (lp.nodeHasBrotliBug()) console.error(`Note: Node ${process.versions.node} has an unfixed Brotli decoder bug (CVE-2026-111497, fixed in 22.23.5 and 24.22.3). logging-probe send never decompresses responses, but update Node.`);
     if (gate.action === 'ask') {
       const { createInterface } = await import('node:readline');
       const rl = createInterface({ input: process.stdin, output: process.stderr });
@@ -606,12 +607,18 @@ try {
     if (pos[1] !== 'elasticsearch' || !v.url || !v.index) fail('Usage: api-dead-ends fetch elasticsearch --url <es-url> --index <pattern> [--service X]\n       api-dead-ends fetch victorialogs --url http://<victoria-logs>:9428 [--service X]\n       api-dead-ends fetch kibana --url "<Kibana Discover URL>" --service X   (log in in the browser; needs Playwright)');
     if (v.errors) fail('--errors works with fetch kibana and fetch victorialogs; for fetch elasticsearch it is not supported yet.');
     const key = process.env.ES_API_KEY;
+    const esBase = String(v.url).replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(esBase)) fail('--url must start with http:// or https://');
+    let esHost = '';
+    try { esHost = new URL(esBase).hostname; } catch { fail('--url is not a valid URL'); }
+    if (key && /^http:/i.test(esBase) && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(esHost)) fail('ES_API_KEY over plain http would send the key in clear text. Use https://, or an SSH tunnel to http://localhost.');
     const search = async (/** @type {any} */ body) => {
-      const r = await fetch(`${String(v.url).replace(/\/$/, '')}/${encodeURIComponent(String(v.index))}/_search`, {
+      const r = await fetch(`${esBase}/${encodeURIComponent(String(v.index))}/_search`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(key ? { authorization: `ApiKey ${key}` } : {}) },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(180_000),
+        redirect: 'error', // a redirect would re-send the API key to wherever it points
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
