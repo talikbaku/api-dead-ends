@@ -9,7 +9,7 @@ const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'tr
 
 /**
  * @param {any} spec
- * @returns {{ title: string, version: string, base: string, ops: Operation[] }}
+ * @returns {{ title: string, version: string, base: string, ops: Operation[], generated: boolean }}
  */
 export function loadSpec(spec) {
   if (!spec || typeof spec !== 'object' || !spec.paths) throw new Error('Spec has no "paths" (need OpenAPI 3.x or Swagger 2.0 as JSON or YAML; or build one with: api-dead-ends spec from-routes <file>)');
@@ -36,7 +36,10 @@ export function loadSpec(spec) {
       });
     }
   }
-  return { title: String(spec.info?.title ?? '') || 'API', version: String(spec.info?.version ?? ''), base, ops };
+  // Specs built by `spec from-routes` carry info['x-ade-generated'] (the title can be overridden with --title).
+  const gen = spec.info?.['x-ade-generated'];
+  const generated = typeof gen === 'string' && gen.startsWith('spec from-');
+  return { title: String(spec.info?.title ?? '') || 'API', version: String(spec.info?.version ?? ''), base, ops, generated };
 }
 
 /** @param {string} s */

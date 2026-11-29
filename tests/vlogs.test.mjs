@@ -42,7 +42,7 @@ function fake(calls = [], today = '2026-03-10') {
 
 test('VictoriaLogs: fields are picked by how filled they are; explicit names win', () => {
   const hits = new Map([['path', 10], ['request.uri', 500], ['method', 3], ['status', 1]]);
-  assert.deepEqual(pickVlFields(hits), { methodField: 'method', pathField: 'request.uri', statusField: 'status', traceField: null });
+  assert.deepEqual(pickVlFields(hits), { methodField: 'method', pathField: 'request.uri', statusField: 'status', traceField: null, hostField: null });
   assert.equal(pickVlFields(hits, { pathField: 'url' }).pathField, 'url');
   assert.equal(fq('request.method'), 'request.method');
   assert.equal(fq('x-trace-id'), '"x-trace-id"');
@@ -53,7 +53,7 @@ test('VictoriaLogs: fields are picked by how filled they are; explicit names win
 test('VictoriaLogs: hourly usage, one request per day, error texts from the same traces', async () => {
   const calls = [];
   const r = await fetchVictoriaLogs(fake(calls), { service: 'gateway', days: 2, hourly: true, errors: true, now: NOW });
-  assert.deepEqual(r.fields, { methodField: 'request.method', pathField: 'request.uri', statusField: 'response.status', traceField: 'trace_id' });
+  assert.deepEqual(r.fields, { methodField: 'request.method', pathField: 'request.uri', statusField: 'response.status', traceField: 'trace_id', hostField: null });
   const usageQ = calls.filter((c) => c.path.endsWith('/query') && c.query.includes('count() calls'));
   assert.equal(usageQ.length, 3); // 2 full days back, aligned to UTC midnight, + today
   assert.match(usageQ[0].query, /^container_name:"gateway" request\.method:\* request\.uri:\* response\.status:\* \| replace_regexp/);
@@ -62,7 +62,7 @@ test('VictoriaLogs: hourly usage, one request per day, error texts from the same
   assert.equal(pay.hour, '2026-03-10T09');
   assert.equal(pay.status, '500:40');
   // error texts: bad and placeholder trace ids are dropped, service filter is not applied (the app writes the error), digits masked and merged
-  const errQ = calls.find((c) => c.query.includes('trace_id:in('));
+  const errQ = calls.find((c) => c.query.startsWith('trace_id:in('));
   assert.equal(errQ.query.startsWith('trace_id:in("4bf92f3577b34da6a3ce929d0e0e4736","00f067aa0ba902b74bf92f3577b34da6")'), true);
   assert.equal(errQ.query.includes('container_name'), false);
   const ep = r.errors.endpoints[0];

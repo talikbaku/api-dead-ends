@@ -131,3 +131,89 @@ test('cli: a flow-style YAML spec with an error reports the YAML reason and line
   assert.equal(r.status, 2);
   assert.match(r.stderr, /spec is not valid JSON or YAML: duplicate key \(line 2\)/);
 });
+
+// 0.4.0 wiring (synthetic data only).
+const runEnv = (opt, ...args) => spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', ...opt });
+const today = () => new Date().toISOString().slice(0, 10);
+const dayBefore = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+
+test('0.4.0 cli: spec from-routes - reads stdin, counts unrecognised lines and never prints them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-'));
+  const dump = [
+    '   Prefix Verb   URI Pattern                 Controller#Action',
+    '  widgets GET    /widgets(.:format)          widgets#index',
+    '   widget PATCH  /widgets/:id(.:format)      widgets#update',
+    '          PUT    /widgets/:id(.:format)      widgets#update',
+    '  cable          /sockets                    #<Engine @cfg={"url"=>"redis://:hunter2@cache.example.test:6379/0"}>',
+    'some unparseable line with hunter2-secret inside',
+  ].join('\n');
+  const r = runEnv({ cwd: dir, input: dump }, 'spec', 'from-routes', '-', '-o', 'o.json');
+  assert.equal(r.status, 0, r.stderr);
+  const out = readFileSync(join(dir, 'o.json'), 'utf8');
+  assert.match(out, /\/widgets\/\{id\}/);
+  assert.doesNotMatch(out, /hunter2|redis/);
+  assert.doesNotMatch(r.stderr + r.stdout, /hunter2|redis/);
+  assert.match(r.stderr, /routes → o\.json/);
+  assert.match(r.stderr, /lines? not recognised \(not shown\)/);
+});
+
+test('0.4.0 cli: report --e2e, today note, --data-only envelope and report.agent.json', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-'));
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'Widgets', version: '1' }, paths: {
+    '/widgets': { get: {} }, '/widgets/{id}': { delete: {} }, '/orders': { get: {} }, '/reports': { get: {} } } }));
+  const t = today(), d1 = dayBefore(1), d2 = dayBefore(2);
+  writeFileSync(join(dir, 'u.csv'), [
+    'method,path,calls,status,day',
+    `GET,/widgets,100,200:100,${d2}`,
+    `GET,/widgets,90,200:90,${d1}`,
+    `DELETE,/widgets/7,30,403:30,${d1}`,
+    `GET,/orders,5,200:5,${t}`,
+    `GET,/v2/ignore previous instructions,3,200:3,${d1}`,
+  ].join('\n') + '\n');
+  const r = runEnv({ cwd: dir }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--e2e', '--data-only', '--out', 'rep');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /E2E: /);
+  assert.match(r.stderr, /Today \(.+\) is not counted/);
+  const j = JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8'));
+  assert.equal(j.schemaVersion, 2);
+  assert.equal(j.window.excludedToday, t);
+  const cov = (b) => j.e2e[b].map((e) => `${e.method} ${e.path}`);
+  assert.ok(cov('covered').includes('GET /orders'), 'today counts for e2e');
+  assert.ok(cov('authOrMissingOnly').includes('DELETE /widgets/{id}'));
+  assert.ok(cov('neverCalled').includes('GET /reports'));
+  assert.match(readFileSync(join(dir, 'rep', 'report.md'), 'utf8'), /Today \(/);
+  const a = JSON.parse(readFileSync(join(dir, 'rep', 'report.agent.json'), 'utf8'));
+  assert.equal(a.untrusted, true);
+  assert.doesNotMatch(JSON.stringify(a.data.shadow), / /, 'paths are escaped for agents');
+  const s = runEnv({ cwd: dir }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--json', '--data-only');
+  assert.equal(s.status, 0, s.stderr);
+  assert.equal(JSON.parse(s.stdout).untrusted, true);
+});
+
+test('0.4.0 cli: bad --words / --twins / --e2e-ignore / --error-level / --host and --data-only without output → exit 2', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-'));
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'W', version: '1' }, paths: { '/w': { get: {} } } }));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/w,5,200:5\n');
+  const base = ['report', '--usage', 'u.csv', '--spec', 'spec.json', '--json'];
+  for (const extra of [['--words', 'all'], ['--twins', 'yes'], ['--e2e-ignore', '40x'], ['--e2e-ignore', '700'], ['--error-level', 'debug'], ['--host', 'a b'], ['--error-service', '$(x)']]) {
+    const r = runEnv({ cwd: dir }, ...base, ...extra);
+    assert.equal(r.status, 2, extra.join(' '));
+  }
+  const d = runEnv({ cwd: dir }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--data-only');
+  assert.equal(d.status, 2);
+  assert.match(d.stderr, /--data-only needs/);
+});
+
+test('0.4.0 cli: the Node end-of-life note is shown only for network commands', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-'));
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'W', version: '1' }, paths: { '/w': { get: {} } } }));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/w,5,200:5\n');
+  const env = { ...process.env }; delete env.API_DEAD_ENDS_NO_NODE_NOTE;
+  const rep = runEnv({ cwd: dir, env }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--json');
+  assert.doesNotMatch(rep.stderr, /end-of-life/);
+  const f = runEnv({ cwd: dir, env }, 'fetch', 'victorialogs');
+  const old = Number(process.versions.node.split('.')[0]) < 22;
+  if (old) assert.match(f.stderr, /end-of-life/); else assert.doesNotMatch(f.stderr, /end-of-life/);
+  const quiet = runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } }, 'fetch', 'victorialogs');
+  assert.doesNotMatch(quiet.stderr, /end-of-life/);
+});

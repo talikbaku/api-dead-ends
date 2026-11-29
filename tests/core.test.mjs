@@ -89,7 +89,7 @@ test('report: markdown wording and json shape', () => {
   assert.doesNotMatch(md, /\bdead endpoints?\b/i);
   assert.match(md, /looks periodic/);
   const j = JSON.parse(toJson(r));
-  assert.equal(j.schemaVersion, 1);
+  assert.equal(j.schemaVersion, 2);
   assert.equal(typeof j.endpoints[0].status, 'object');
 });
 

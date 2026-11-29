@@ -52,7 +52,7 @@ Ask your framework for its route list and build a spec from it — no code parsi
 | FastAPI | `curl localhost:8000/openapi.json > openapi.json` | use it |
 | Django | `python manage.py show_urls > routes.txt` | `spec from-routes` |
 | Flask | `flask routes > routes.txt` | `spec from-routes` |
-| Rails | `bin/rails routes > routes.txt` | `spec from-routes` |
+| Rails | `bin/rails routes \| api-dead-ends spec from-routes - -o openapi.json` (pipe it; see below) | done |
 | Laravel | `php artisan route:list --json > routes.json` | `spec from-routes` |
 | Gin | the `[GIN-debug] GET /x --> …` lines at startup → `routes.txt` | `spec from-routes` |
 | Echo / Fiber / Hono | print `e.Routes()` / `app.GetRoutes()` / `app.routes` as JSON | `spec from-routes` |
@@ -62,7 +62,12 @@ Ask your framework for its route list and build a spec from it — no code parsi
 
 ```bash
 api-dead-ends spec from-routes routes.txt -o openapi.json
+some-route-command | api-dead-ends spec from-routes - -o openapi.json   # - reads stdin (up to 20 MB)
 ```
+
+**Route dumps can contain secrets.** Some route lists print the configuration of mounted apps: `rails routes` with Action Cable mounted can show the Redis URL with its password. Pipe the command into `spec from-routes -` instead of saving the output. `spec from-routes` keeps only METHOD + path; it drops entries with a query string, a URL (`://`), quotes or spaces, and prints only how many lines it did not recognise, never their text.
+
+**PUT/PATCH twins.** Route lists (Rails `resources`, Laravel, Flask) list PUT and PATCH for the same handler. For a route-derived spec the report merges them into one operation `PUT|PATCH`, so a client that only sends PATCH does not make PUT look "not called". `--twins on` merges them for a hand-written spec too; `--twins off` keeps them apart.
 
 ## Classes and thresholds
 
@@ -79,7 +84,44 @@ api-dead-ends spec from-routes routes.txt -o openapi.json
 
 Noise is set aside: `OPTIONS`/`HEAD` preflights, scanners (`/wp-*`, `/.env`), and unknown paths that only ever returned 404/405.
 
-`report --out DIR` writes `report.md` and `report.json`; `report --json` prints the JSON.
+`report --out DIR` writes `report.md` and `report.json`; `report --json` prints the JSON (`schemaVersion` 2 since 0.4.0: twins appear as `PUT|PATCH`, folded paths contain `{word}`, `window.excludedToday` names the partial day that was left out).
+
+**Today.** With per-day data the report leaves today out (a partial day would lower every rate). The terminal summary, `report.md`, `report.html` and `report.json` say so; `--include-today` counts it.
+
+### E2E coverage
+
+`report --e2e` adds a coverage section for runs right after an end-to-end suite (usually on staging). An operation is **covered** when at least one response was not in `--e2e-ignore` (default `401,403,404`); 5xx counts as covered because the handler ran. The other buckets: **only ignored codes** (reached only by denial tests or wrong URLs), **never called**, and **status unclear** (no status, or only a class like `4xx` that could hide an ignored code). Coverage counts every row, today included, whatever `--include-today` says.
+
+### Words in undocumented paths (`--words`)
+
+Undocumented paths can carry customer data: a slug, a name, a title. `--words` decides what the report prints for words that are not in your spec:
+
+| Mode | What happens | Default for |
+|---|---|---|
+| `fold` | a path position where 3 or more different words appear (same method, rest of the path equal) becomes `{word}`, calls summed | CLI `report` |
+| `hide` | every word after the first segment that is not a literal in the spec becomes `{word}` | MCP, UTCP |
+| `show` | paths as they came (0.3.0 behaviour) | — |
+
+Under `fold` a word seen in only one or two paths is **still shown**: there is nothing to fold it with. If your logs mix in other apps (a redirect service, a status page), filter by host (`fetch victorialogs --host`) or use `--words hide`. Words that are literals in your spec are never folded. In the "possibly separate routes" list words that are not in the spec are shown as `{word}` unless you pass `--words show`. `usage.csv` itself is never changed; folding happens when the report is built. Old baselines with literal words still match folded paths.
+
+### Several hosts behind one gateway
+
+A gateway logs every host it serves. Mixing them makes other apps' endpoints look undocumented. `fetch victorialogs --host api.example.com[,api2.example.com]` keeps only those hosts (`--host-field` if the field is not detected). Without `--host`, when a host field exists, `fetch victorialogs` prints a warning with the top values if it sees more than one (a host field can also be a machine name; then ignore it).
+
+### Error texts (`--errors`)
+
+`fetch victorialogs|kibana --errors errors.json` reads the application log lines that share a trace id with a failed (5xx) request. Since 0.4.0 it keeps only error-level records (`--error-level error`, the default; `warn` adds warnings; `any` turns the filter off). Without a level field it keeps only messages that look like errors (`--error-match` sets the pattern, VictoriaLogs). `--error-service a,b` keeps only those services' lines. A trace id seen on more than one access record is skipped, so a client that reuses a `traceparent` cannot pull other requests' logs into your report.
+
+#### What is not masked
+
+Masking covers UUIDs, numbers, e-mails, IPs, JWTs, bearer/basic credentials, PEM private keys, URL query strings, long mixed tokens, and values of secret-looking keys (`password`, `token`, `secret`, `api_key`, `session`, `cookie`… in `key=value`, `key: value`, quoted values, JSON, escaped JSON and Ruby `"key"=>"value"` form). It does **not** cover:
+
+- names, titles and other free text written by users;
+- destination URLs and paths inside messages (only their query strings are cut);
+- secrets made only of letters, or shorter than 16 characters, outside a known key;
+- secrets under key names it does not know.
+
+Read `errors.json` before sharing a report, and keep `--errors` off production logs unless you narrowed it with `--error-service`.
 
 ## Path templating
 

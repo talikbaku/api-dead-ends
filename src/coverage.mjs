@@ -4,6 +4,7 @@
 // should see them too. Endpoints present in the reference but missing — or far fewer — in the checked
 // source are probably not logged there (or sampled).
 
+import { UNSAFE } from './textsafe.mjs';
 import { matchOp } from './spec.mjs';
 
 /**
@@ -55,7 +56,7 @@ export function coverage(checked, reference, spec, opt = {}) {
 /** @param {ReturnType<typeof coverage>} c */
 export function coverageToMarkdown(c) {
   const n = (/** @type {number} */ x) => x.toLocaleString('en-US');
-  const code = (/** @type {string} */ s) => `\`${String(s).replace(/[\u0000-\u001f`|]/g, ' ')}\``;
+  const code = (/** @type {string} */ s) => `\`${String(s).replace(UNSAFE, ' ').replace(/[`|]/g, ' ')}\``;
   const L = ['# api-dead-ends: logging coverage', '',
     `Reference: ${n(c.totals.reference)} requests · checked source: ${n(c.totals.checked)} (${(c.totals.overall * 100).toFixed(1)}%). ${c.note}`, ''];
   L.push('## Not logged: in the reference, absent from the checked source', '');

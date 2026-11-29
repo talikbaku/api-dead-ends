@@ -5,9 +5,9 @@
 // errors are truncated (Playwright call logs contain cookies), and only aggregates leave the cluster.
 // Verified on a real production Kibana (Elastic 8.x).
 
-import { loadPlaywright } from '../probe.mjs';
+import { loadPlaywright, PLAYWRIGHT_HINT } from '../probe.mjs';
 import { collect } from './elasticsearch.mjs';
-import { collectErrors, pickErrorFields, ERROR_FIELD_CANDIDATES } from './errortexts.mjs';
+import { collectErrors, pickErrorFields, pickLevelField, ERROR_FIELD_CANDIDATES } from './errortexts.mjs';
 
 const HDR = { 'kbn-xsrf': 'true', 'content-type': 'application/json', 'x-elastic-internal-origin': 'Kibana' };
 const CANDIDATES = {
@@ -19,11 +19,11 @@ const CANDIDATES = {
 /**
  * @param {{ url: string, service: string, days?: number, daily?: boolean, hourly?: boolean, errors?: boolean, errorHours?: number, traceField?: string, errorField?: string, dataView?: string, loginTimeoutMin?: number,
  *   methodField?: string, pathField?: string, statusField?: string, serviceField?: string, excludeFilter?: string, accessFilter?: string,
- *   keep?: string[], log?: (s: string) => void }} o
+ *   keep?: string[], log?: (s: string) => void, errorService?: string, errorLevel?: string }} o
  */
 export async function fetchKibana(o) {
   const pw = await loadPlaywright();
-  if (!pw) throw new Error('fetch kibana needs Playwright in this folder (npm i -D playwright && npx playwright install chromium), or set API_DEAD_ENDS_PLAYWRIGHT to its path');
+  if (!pw) throw new Error(`fetch kibana needs Playwright: ${PLAYWRIGHT_HINT}`);
   const log = o.log || (() => {});
   const u = new URL(o.url);
   if (!/^https?:$/.test(u.protocol)) throw new Error('Kibana URL must be http(s)');
@@ -87,8 +87,9 @@ export async function fetchKibana(o) {
       const traceField = o.traceField || ef.traceField, errorField = o.errorField || ef.errorField;
       if (!traceField || !errorField) log('Error texts skipped: no trace or error-message field found (pass --trace-field / --error-field).');
       else {
-        log(`Error texts: ${errorField} via ${traceField}, last ${o.errorHours ?? 24} h…`);
-        errors = await collectErrors(search, { ...o, ...F, serviceField: svcField, timeField, traceField, errorField, hours: o.errorHours ?? 24, rawPath: /http\.route/.test(String(F.pathField)),
+        const levelField = pickLevelField(agg);
+        log(`Error texts: ${errorField} via ${traceField}${levelField && o.errorLevel !== 'any' ? `, ${levelField} = ${o.errorLevel || 'error'}` : ''}, last ${o.errorHours ?? 24} h…`);
+        errors = await collectErrors(search, { ...o, ...F, serviceField: svcField, timeField, traceField, errorField, levelField, hours: o.errorHours ?? 24, rawPath: /http\.route/.test(String(F.pathField)), log,
           methodField: String(F.methodField), pathField: String(F.pathField), statusField: String(F.statusField) });
       }
     } catch (e) {

@@ -11,7 +11,10 @@ import { isIdSegment } from '../src/template.mjs';
 import { classify } from '../src/classify.mjs';
 import { runInit, UsageError } from '../src/setup/wizard.mjs';
 import { detectProject } from '../src/setup/detect.mjs';
-import { parseRoutes, routesToOpenApi } from '../src/routes.mjs';
+import { parseRoutesDetailed, routesToOpenApi } from '../src/routes.mjs';
+import { foldWords, WORD_MODES } from '../src/words.mjs';
+import { e2eCoverage, E2E_IGNORE } from '../src/e2e.mjs';
+import { dataOnlyReport } from '../src/envelope.mjs';
 import { toMarkdown, toJson, toTerminal } from '../src/report.mjs';
 import { toHtml } from '../src/html.mjs';
 import { writeSafe } from '../src/safewrite.mjs';
@@ -82,6 +85,11 @@ Commands:
       --keep-preflight    do not hide OPTIONS/HEAD as noise
       --error-min N       server-error finding needs at least N 5xx responses (default 10)
       --error-share P     … and at least P% of calls (default 1)
+      --e2e               E2E coverage: covered only by a response other than 401/403/404 (--e2e-ignore 401,403,404)
+      --words MODE        literal words in undocumented paths: fold (default), hide, show
+      --twins on|off      count a PUT/PATCH pair on one path as one operation (default: on for route-derived specs)
+      --data-only         with --json: an escaped, untrusted-data envelope for AI agents (no error texts unless
+                          --include-error-texts)
 
 Pass --spec to query/convert/fetch too: literal spec segments (oauth2, 2024, …) are then never folded into {id}.
 Field flags: --method-field --path-field --status-field --service-field --time-field --metric --preset --map
@@ -110,6 +118,9 @@ try {
     pages: { type: 'string' }, 'api-host': { type: 'string' }, 'error-hours': { type: 'string' }, 'trace-field': { type: 'string' }, 'error-field': { type: 'string' }, login: { type: 'boolean' }, headed: { type: 'boolean' }, probe: { type: 'string' }, 'slow-ms': { type: 'string' }, 'error-min': { type: 'string' }, 'error-share': { type: 'string' }, title: { type: 'string' }, tenant: { type: 'string' }, 'max-rows': { type: 'string' },
     run: { type: 'string' }, rate: { type: 'string' }, timeout: { type: 'string' }, 'max-ops': { type: 'string' }, 'include-writes': { type: 'boolean' }, 'i-understand-this-is-staging': { type: 'boolean' },
     'target-is-staging': { type: 'boolean' }, header: { type: 'string', multiple: true }, 'base-path': { type: 'string' },
+    'error-service': { type: 'string' }, 'error-level': { type: 'string' }, 'error-match': { type: 'string' },
+    host: { type: 'string' }, 'host-field': { type: 'string' }, words: { type: 'string' }, twins: { type: 'string' },
+    e2e: { type: 'boolean' }, 'e2e-ignore': { type: 'string' }, 'data-only': { type: 'boolean' }, 'include-error-texts': { type: 'boolean' },
   },
   });
 } catch (e) {
@@ -154,7 +165,31 @@ const SOURCES = {
 
 const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const cmd0 = pos[0];
-if (Number(process.versions.node.split('.')[0]) < 22 && cmd0 !== 'mcp' && !v.json) process.stderr.write(`Note: Node ${process.versions.node} is end-of-life and misses recent security fixes; Node 22 or 24 is recommended.\n`);
+// Node 20 is end-of-life: the risk is its network stack, so the note is shown only for commands that talk to the network.
+const NETWORK_CMD = cmd0 === 'fetch' || cmd0 === 'probe' || (cmd0 === 'logging-probe' && pos[1] === 'send');
+if (NETWORK_CMD && Number(process.versions.node.split('.')[0]) < 22 && !process.env.API_DEAD_ENDS_NO_NODE_NOTE) process.stderr.write(`Note: Node ${process.versions.node} is end-of-life and misses recent security fixes; Node 22 or 24 is recommended (API_DEAD_ENDS_NO_NODE_NOTE=1 hides this note).\n`);
+// Shared flag checks (exit 2 on bad values).
+{
+  const bad = (/** @type {string} */ m) => { console.error(`Error: ${m}`); process.exit(2); };
+  const list = (/** @type {unknown} */ x) => String(x).split(',').map((s) => s.trim()).filter(Boolean);
+  if (v.words !== undefined && !['show', 'fold', 'hide'].includes(String(v.words))) bad('--words must be show, fold or hide');
+  if (v.twins !== undefined && !['on', 'off'].includes(String(v.twins))) bad('--twins must be on or off');
+  if (v['error-level'] !== undefined && !['error', 'warn', 'any'].includes(String(v['error-level']))) bad('--error-level must be error, warn or any');
+  if (v['e2e-ignore'] !== undefined) {
+    const codes = list(v['e2e-ignore']);
+    if (!codes.length || codes.some((c) => !/^\d{3}$/.test(c) || Number(c) < 100 || Number(c) > 599)) bad('--e2e-ignore takes status codes 100-599, e.g. 401,403,404');
+  }
+  if (v.host !== undefined) {
+    const hs = list(v.host);
+    if (!hs.length || hs.length > 50 || hs.some((h) => !/^[A-Za-z0-9._:*-]{1,253}$/.test(h))) bad('--host takes host names separated by commas, e.g. api.example.com');
+  }
+  if (v['error-service'] !== undefined) {
+    const ss = list(v['error-service']);
+    if (!ss.length || ss.length > 50 || ss.some((x) => !/^[A-Za-z0-9._/:@-]{1,128}$/.test(x))) bad('--error-service takes service names separated by commas (letters, digits, . _ / : @ -)');
+  }
+  if (v['host-field'] !== undefined && !/^[A-Za-z0-9._@-]{1,128}$/.test(String(v['host-field']))) bad('--host-field must be a field name');
+  if (v['data-only'] && cmd0 === 'report' && !v.json && !v.out) bad('--data-only needs --json (print to stdout) or --out DIR (writes report.agent.json)');
+}
 if (v.version) { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); process.exit(0); }
 const CMD_HELP = {
   query: `api-dead-ends query <source> [--service S] [--days N] [--index P] [--preset P] [--metric M] [--response FILE] [--spec F]
@@ -178,12 +213,16 @@ Only a browser login to Kibana? A browser opens, you log in, and the tool runs t
 Kibana's Dev Tools proxy with your session (needs Playwright). Nothing is saved to disk. Fields are detected per service.
   --hourly           one row per hour → "What changed today" (today vs the same hours on previous days)
   --errors F         also save error texts behind the top 5xx endpoints (same traces, last --error-hours 24; IDs masked)
+  --error-service S  only error texts from these services   --error-level any   no level filter
 api-dead-ends fetch victorialogs --url http://<victoria-logs>:9428 [--service S] [--days 7] [--daily|--hourly] [--errors errors.json] [-o usage.csv]
 Reads VictoriaLogs over its HTTP API (LogsQL, read-only). Method/path/status/trace fields are detected from the data
 (Kong, APISIX, nginx, Envoy, OpenTelemetry names); override with --method-field / --path-field / --status-field.
   --service S        filter on --service-field (default container_name)   --access-filter Q   extra LogsQL filter
   --tenant A:P       multi-tenant AccountID:ProjectID    VL_AUTH env      whole Authorization header (Basic … / Bearer …)
-  --errors F         error texts: records without a status in the same traces as the 5xx (any service, e.g. the app behind the gateway)
+  --errors F         error texts: records without a status in the same traces as the 5xx, error level only by default
+  --error-service S  only error texts from these services (comma-separated)   --error-level any   no level/error-text filter
+  --error-match RE   error-text pattern used when the logs have no level field
+  --host H           keep only these hosts (comma-separated)   --host-field F   host field name (detected by default)
   --max-rows N       groups per day (default 50000); more → a warning, only the biggest kept`,
   report: `api-dead-ends report --usage usage.csv --spec <openapi.json|yaml> [--days N] [--out DIR] [--json]
 Writes report.md, report.json and report.html (with --out), or prints Markdown / JSON.
@@ -192,7 +231,14 @@ Writes report.md, report.json and report.html (with --out), or prints Markdown /
   --probe F         add probe.json                                 --duplicates F   add duplicates.json
   --include-today   keep today's partial day in the windows (an incident in progress)
   --errors F        add error texts (from fetch kibana|victorialogs --errors)        --tz Zone   also show hours in this time zone, e.g. America/New_York
-  --baseline F --fail-on new-shadow,deprecated-growth   CI mode (exit 1)   --write-baseline F   save the current shadow list`,
+  --baseline F --fail-on new-shadow,deprecated-growth   CI mode (exit 1)   --write-baseline F   save the current shadow list
+  --e2e             E2E coverage: an operation is covered only by a response other than --e2e-ignore (default 401,403,404);
+                    counts today's partial day too
+  --words fold|hide|show   literal words in undocumented paths (customer slugs…): fold repeated ones into {word} (default),
+                    hide every word not in the spec, or show them as logged
+  --twins on|off    one operation for a PUT/PATCH pair on the same path (default: on for specs from spec from-routes/from-next)
+  --data-only       with --json / --out: escaped, untrusted-data envelope for AI agents (report.agent.json)
+  --include-error-texts   keep error texts in the --data-only output (off by default)`,
   spec: `api-dead-ends spec from-routes <routes.txt|json> [--title T] [-o openapi.json]
 api-dead-ends spec from-next <next.js dir> [--title T] [-o openapi.json]
 Builds a minimal OpenAPI spec from your framework's route list (rails routes, flask routes, Spring /actuator/mappings,
@@ -294,6 +340,13 @@ if (cmd0 === 'probe') {
   }
   await exitAfterFlush(0);
 }
+/** Read stdin up to `max` bytes (exit 2 above it). @param {number} max */
+const readStdin = async (max) => {
+  /** @type {Buffer[]} */
+  const parts = []; let n = 0;
+  for await (const c of process.stdin) { n += c.length; if (n > max) { console.error(`Error: stdin is larger than ${Math.round(max / 1048576)} MB`); process.exit(2); } parts.push(c); }
+  return Buffer.concat(parts).toString('utf8');
+};
 const readOr2 = async (/** @type {string} */ f) => { try { return await readFile(f, 'utf8'); } catch { console.error(`Error: cannot read ${f}`); process.exit(2); } };
 if (cmd0 === 'coverage') {
   const { coverage, coverageToMarkdown } = await import('../src/coverage.mjs');
@@ -458,9 +511,20 @@ if (cmd0 === 'logging-probe') {
 }
 if (cmd0 === 'detect') { console.log(JSON.stringify(await detectProject(pos[1] || '.'), null, 2)); await exitAfterFlush(0); }
 if (cmd0 === 'spec') {
-  if (!['from-routes', 'from-next'].includes(pos[1]) || !pos[2]) { console.error('Usage: api-dead-ends spec from-routes <routes.txt|routes.json> [-o openapi.json]\n       api-dead-ends spec from-next <next.js project dir> [-o openapi.json]'); process.exit(2); }
+  if (!['from-routes', 'from-next'].includes(pos[1]) || !pos[2]) { console.error('Usage: api-dead-ends spec from-routes <routes.txt|routes.json|-> [-o openapi.json]   (- reads stdin: bin/rails routes | api-dead-ends spec from-routes - -o openapi.json)\n       api-dead-ends spec from-next <next.js project dir> [-o openapi.json]'); process.exit(2); }
+  if (pos[1] === 'from-next' && pos[2] === '-') { console.error('Error: spec from-next takes a project folder, not stdin'); process.exit(2); }
   if (pos[1] === 'from-next' && !(await stat(pos[2]).then((x) => x.isDirectory()).catch(() => false))) { console.error(`Error: ${pos[2]} is not a directory`); process.exit(2); }
-  const routes = pos[1] === 'from-next' ? await (await import('../src/routes.mjs')).scanNext(pos[2]) : parseRoutes(await readOr2(pos[2]));
+  let skippedLines = 0;
+  /** @type {Array<{ method: string, path: string }>} */
+  let routes;
+  if (pos[1] === 'from-next') routes = await (await import('../src/routes.mjs')).scanNext(pos[2]);
+  else {
+    // Route dumps can hold secrets (e.g. a mounted app's config), so only METHOD + path is kept and unrecognised lines are never printed.
+    const text = pos[2] === '-' ? await readStdin(20 * 1024 * 1024) : await readOr2(pos[2]);
+    const d = parseRoutesDetailed(text);
+    routes = d.routes; skippedLines = d.skipped;
+  }
+  if (skippedLines) console.error(`${skippedLines} lines not recognised (not shown)`);
   if (!routes.length) { console.error(pos[1] === 'from-next' ? 'No Next.js routes found (looked for app/**/route.* and pages/api/** under that folder).' : 'No routes recognised. Expected lines like "GET /users/:id" or a framework route dump.'); process.exit(2); }
   const doc = JSON.stringify(routesToOpenApi(routes, { title: v.title }), null, 2) + '\n';
   if (!toStdout(v.out)) await mkdir(join(v.out, '..'), { recursive: true });
@@ -524,7 +588,8 @@ try {
     if (!v.url || !v.service) fail('Usage: api-dead-ends fetch kibana --url "<Kibana Discover URL with the data view>" --service <name> [--days 15] [--daily] [--spec F] [-o usage.csv]');
     const { fetchKibana } = await import('../src/adapters/kibana.mjs');
     const { rows, skipped, errors } = await fetchKibana({ ...fields, url: String(v.url), service: String(v.service), days: numFlag('days', 1, 3650) ?? 15, log: (m) => console.error(m),
-      errors: !!v.errors, errorHours: numFlag('error-hours', 1, 24 * 31) ?? 24, traceField: v['trace-field'], errorField: v['error-field'] });
+      errors: !!v.errors, errorHours: numFlag('error-hours', 1, 24 * 31) ?? 24, traceField: v['trace-field'], errorField: v['error-field'],
+      errorService: v['error-service'], errorLevel: v['error-level'] });
     await writeFetched(rows, errors);
     if (skipped.length) console.error(`WARNING: ${skipped.length} time windows skipped — usage table is incomplete.`);
   } else if (cmd === 'fetch' && pos[1] === 'victorialogs') {
@@ -533,6 +598,7 @@ try {
     if (v.tenant !== undefined && !/^\d{1,10}(:\d{1,10})?$/.test(String(v.tenant))) fail('--tenant must be AccountID:ProjectID, e.g. 0:0');
     const { rows, truncated, errors } = await fetchVictoriaLogs(httpRequest(String(v.url), { tenant: v.tenant }), { ...fields, days: numFlag('days', 1, 3650) ?? 7,
       errors: !!v.errors, errorHours: numFlag('error-hours', 1, 24 * 31) ?? 24, traceField: v['trace-field'], errorField: v['error-field'],
+      errorService: v['error-service'], errorLevel: v['error-level'], errorMatch: v['error-match'], host: v.host, hostField: v['host-field'],
       maxRows: numFlag('max-rows', 1, 10_000_000), log: (m) => console.error(m) });
     await writeFetched(rows, errors);
     if (truncated.length) console.error(`WARNING: ${truncated.length} day(s) cut at --max-rows — usage table is incomplete.`);
@@ -561,8 +627,12 @@ try {
     if (!v.usage || !spec) fail('Usage: api-dead-ends report --usage <usage.csv> --spec <openapi.json|yaml>\n  usage.csv comes from `convert` or `fetch` (traffic data). No spec? `api-dead-ends spec from-routes <routes.txt>`. Not sure where to start? `api-dead-ends init`.');
     if (v['write-baseline'] === '-' && toStdout(v.out)) fail('--write-baseline - would mix with the report on stdout. Give a file name (--write-baseline baseline.json), or write the report to a folder with --out DIR.');
     const usageText = await readFile(v.usage, 'utf8');
-    const dailyRows = parseUsage(usageText, { keep, daily: true });
-    const hourlyRows = parseUsage(usageText, { keep, hourly: true });
+    const wordMode = /** @type {'show'|'fold'|'hide'} */ (WORD_MODES.includes(String(v.words)) ? String(v.words) : 'fold');
+    // Words in undocumented paths (customer slugs, names) are folded before any analysis; usage.csv itself stays raw.
+    const fd = foldWords(parseUsage(usageText, { keep, daily: true }), spec, { mode: wordMode });
+    const dailyRows = fd.rows;
+    const hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec, { mode: wordMode }).rows;
+    const folded = fd.folded;
     const hasDays = dailyRows.some((x) => x.day);
     const rows = hasDays ? [...dailyRows.reduce((acc, x) => addRow(acc, { ...x, day: undefined }, { template: false }), new Map()).values()] : dailyRows;
     if (!rows.reduce((a, x) => a + x.calls, 0)) fail(`No traffic in ${v.usage}: 0 requests. Every endpoint would look "not seen", which says nothing. Check the query, the service name and the window.`);
@@ -575,7 +645,8 @@ try {
     const share = num('error-share', 0, 100); // always a percent: 1 = 1%, 0.5 = 0.5%
     const failOn = v['fail-on']?.split(',').map((x) => x.trim()).filter(Boolean);
     for (const x of failOn || []) if (!['new-shadow', 'deprecated-growth'].includes(x)) fail(`--fail-on: unknown check "${x}". Use: new-shadow, deprecated-growth`);
-    const cOpt = { rare: num('rare', 1, 1e9), keepPreflight: v['keep-preflight'], errorMin: num('error-min', 1, 1e9), errorShare: share === undefined ? undefined : share / 100 };
+    const cOpt = { rare: num('rare', 1, 1e9), keepPreflight: v['keep-preflight'], errorMin: num('error-min', 1, 1e9), errorShare: share === undefined ? undefined : share / 100,
+      words: wordMode, twins: v.twins === undefined ? undefined : v.twins === 'on' };
     // With per-day data the window is what the data covers; --days only applies to tables without dates.
     const win = hasDays ? computeWindows(dailyRows, spec, { ...cOpt, includeToday: v['include-today'] }) : null;
     if (win && v.days && Number(v.days) !== win.windows.all.window.days) console.error(`Note: the data covers ${win.windows.all.window.days} days; --days ${v.days} is ignored for per-day data.`);
@@ -584,21 +655,28 @@ try {
     const r = win ? win.windows.all : classify(rows, spec, { ...cOpt, days: num('days', 1, 3650) });
     const { computeChanges } = await import('../src/changes.mjs');
     const changes = hourlyRows.some((x) => x.hour) ? computeChanges(hourlyRows, spec) : null;
-    const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz,
+    // E2E coverage counts every row, today included: the QA run usually just finished.
+    const e2e = v.e2e ? e2eCoverage(classify(rows, spec, { ...cOpt, days: win ? win.windows.all.window.days : num('days', 1, 3650) }),
+      { ignore: v['e2e-ignore'] ? String(v['e2e-ignore']).split(',').map((x) => Number(x.trim())).filter(Boolean) : E2E_IGNORE }) : null;
+    const excludedToday = win?.excludedDay || null;
+    const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz, e2e, excludedToday, folded,
       errors: v.errors ? errorsFile(JSON.parse(await readFile(v.errors, 'utf8'))) : null,
       probe: v.probe ? JSON.parse(await readFile(v.probe, 'utf8')) : null,
       duplicates: v.duplicates ? JSON.parse(await readFile(v.duplicates, 'utf8')) : null };
     const md = toMarkdown(r, extra);
-    if (v.json && toStdout(v.out)) process.stdout.write(toJson(r, extra));
+    // For agents: an untrusted-data envelope with escaped paths; error texts only with --include-error-texts.
+    const agentJson = () => JSON.stringify(dataOnlyReport(r, extra, { includeErrorTexts: !!v['include-error-texts'] }), null, 2) + '\n';
+    if (v.json && toStdout(v.out)) process.stdout.write(v['data-only'] ? agentJson() : toJson(r, extra));
     else if (!toStdout(v.out)) {
       await mkdir(v.out, { recursive: true });
       await writeSafe(join(v.out, 'report.md'), md);
       await writeSafe(join(v.out, 'report.json'), toJson(r, extra));
+      if (v['data-only']) await writeSafe(join(v.out, 'report.agent.json'), agentJson());
       if (v.html !== false) {
         await writeSafe(join(v.out, 'report.html'), toHtml(r, { ...extra, win }));
       }
       const t = r.totals;
-      console.error(toTerminal(r, { color: process.stderr.isTTY && !process.env.NO_COLOR, spikes: extra.spikes, changes: extra.changes, tz: v.tz }) + '\n');
+      console.error(toTerminal(r, { color: process.stderr.isTTY && !process.env.NO_COLOR, spikes: extra.spikes, changes: extra.changes, tz: v.tz, e2e, excludedToday }) + '\n');
       console.error(`${t.operations} operations: server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), undocumented ${t.shadow}${t.ambiguous ? ` (${t.ambiguous} a word on a parameter)` : ''}, not called ${t.not_seen}, rare ${t.rare}, deprecated in use ${t.deprecated_in_use}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
     } else process.stdout.write(md);
     if (v['write-baseline']) await emit(v['write-baseline'], JSON.stringify(makeBaseline(r), null, 2) + '\n');

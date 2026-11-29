@@ -19,7 +19,7 @@ npx api-dead-ends init          # CLI: scans your repo and writes the next steps
 npm install -g api-dead-ends    # or install it globally
 ```
 
-Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin install api-dead-ends@api-dead-ends-marketplace` · MCP clients: `npx -y api-dead-ends@0.3.0 mcp` ([setup](#ai-agents-mcp-utcp)) · also in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.talikbaku/api-dead-ends`.
+Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin install api-dead-ends@api-dead-ends-marketplace` · MCP clients: `npx -y api-dead-ends@0.4.0 mcp` ([setup](#ai-agents-mcp-utcp)) · also in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.talikbaku/api-dead-ends`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/report-dark.svg">
@@ -32,7 +32,7 @@ Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin inst
 Set up api-dead-ends for me (https://github.com/talikbaku/api-dead-ends) — a local CLI and MCP server (never changes code) that compares my OpenAPI spec (or route list) with real traffic and lists endpoints with errors, endpoints not called in the window, and undocumented (shadow) endpoints.
 1. Check Node.js >= 20 (22+ recommended); tell me how to install it if missing.
 2. Claude Code: /plugin marketplace add talikbaku/api-dead-ends then /plugin install api-dead-ends@api-dead-ends-marketplace
-   Cursor or another MCP client: add server "ade" = {"command":"npx","args":["-y","api-dead-ends@0.3.0","mcp"]}
+   Cursor or another MCP client: add server "ade" = {"command":"npx","args":["-y","api-dead-ends@0.4.0","mcp"]}
 3. Run detect_project, tell me which services, specs and traffic sources you found, and ask what's missing in one block.
 4. Rules: never paste raw logs into the chat, never call non-GET endpoints in production, never call an endpoint "dead" — "not called" is only a hint.
 Short docs: https://github.com/talikbaku/api-dead-ends/blob/main/llms.txt
@@ -59,8 +59,8 @@ Short docs: https://github.com/talikbaku/api-dead-ends/blob/main/llms.txt
 - **Numbers come from code, not from a model.** Same input → same report. AI is optional, on top.
 - **CI fails only on what's new** — a new undocumented endpoint or growing use of a deprecated one. Never on "not called".
 
-**Verified on real production data:** Elasticsearch / Kibana / OpenSearch.
-**Built from vendor docs, feedback welcome:** Datadog APM & Logs · Prometheus / Thanos / Mimir / VictoriaMetrics · Loki · VictoriaLogs · App Insights · CloudWatch · Athena · BigQuery · New Relic · Dynatrace · Splunk · nginx / Apache / JSON access logs · any CSV
+**Verified on real production data:** Elasticsearch / Kibana / OpenSearch · VictoriaLogs with Kong gateway JSON access logs and a Rails route list as the spec.
+**Built from vendor docs, feedback welcome:** Datadog APM & Logs · Prometheus / Thanos / Mimir / VictoriaMetrics · Loki · App Insights · CloudWatch · Athena · BigQuery · New Relic · Dynatrace · Splunk · nginx / Apache / JSON access logs · any CSV
 
 ```mermaid
 flowchart LR
@@ -92,6 +92,8 @@ npx api-dead-ends fetch victorialogs --url http://localhost:9428 --service gatew
 npx api-dead-ends report --usage usage.csv --spec openapi.json --include-today --errors errors.json --tz America/New_York --out report/
 ```
 
+`--errors` reads only error-level records (or error-looking messages when there is no level field) from the traces of failed requests, skips trace ids shared by several requests, and masks IDs and secrets; narrow it to your app with `--error-service app` and read [what is not masked](docs/MORE.md#what-is-not-masked) before using it on production. One gateway serving several APIs? Add `--host api.example.com` (`fetch victorialogs` warns when it sees several hosts).
+
 The report then says which endpoints got 5xx today and **from which hour** (in your time zone too — compare with your release time), total traffic and peak req/s against the same hours before, endpoints whose **calls and 5xx went up together** (retries, client loops), new and vanished endpoints, and the **error texts** behind the 5xx (from the same traces, IDs masked).
 
 **Need a load test with the same mix?** [logs2k6](https://github.com/talikbaku/logs2k6) (early, v0.1) turns this hourly `usage.csv` into a k6 script with the real endpoint mix and the peak-hour rate.
@@ -112,9 +114,22 @@ npx api-dead-ends report --usage usage.csv --spec openapi.json --days 15 --out r
 **No OpenAPI spec?** Ask your framework for its route list (`rails routes`, `flask routes`, Spring `/actuator/mappings`, Gin debug output, Laravel `route:list`…):
 
 ```bash
+bin/rails routes | npx api-dead-ends spec from-routes - -o openapi.json   # pipe it: nothing raw is saved
 npx api-dead-ends spec from-routes routes.txt -o openapi.json
 npx api-dead-ends spec from-next ./web -o openapi.json        # Next.js app/ and pages/api
 ```
+
+> **Route dumps can contain secrets.** `rails routes` prints the configuration of mounted apps; with Action Cable mounted that can include the Redis URL **with its password**. Pipe the output as above instead of saving it to a file. `spec from-routes` keeps only METHOD + path, drops anything with a query string or a URL, and only counts the lines it did not recognise — it never prints them.
+
+Route-derived specs list PUT and PATCH for the same handler (Rails `resources`); the report counts such a pair as one operation (`PUT|PATCH`). `--twins on|off` overrides it.
+
+**E2E coverage on staging.** Run the report right after your end-to-end suite to see which API operations it never reached:
+
+```bash
+npx api-dead-ends report --usage usage.csv --spec openapi.json --e2e --out report/
+```
+
+An operation counts as covered only when at least one response was not 401, 403 or 404 (`--e2e-ignore` changes the list), so denial tests and wrong URLs do not hide gaps. Today's rows are counted. The report lists covered operations, operations reached only with 401/403/404, and operations never called.
 
 ## Example report
 
@@ -157,10 +172,12 @@ From the synthetic demo in [`examples/`](examples/) — [full report](examples/r
 /plugin install api-dead-ends@api-dead-ends-marketplace
 ```
 
+The marketplace entry installs the plugin from the release tag (`v0.4.0`), not from the main branch.
+
 **Cursor, VS Code, Windsurf, Claude Desktop** — any MCP client:
 
 ```json
-{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.3.0", "mcp"] } } }
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
 ```
 
 Seven tools: `detect_project`, `setup_plan`, `build_query`, `spec_from_routes`, `analyze_usage` read inside the working directory; `init` and `write_report` write only `api-dead-ends.config.json` and files under `.api-dead-ends/` (never your code, never an existing file outside it).
@@ -174,7 +191,7 @@ Any other chat assistant: paste [`prompts/any-ai.md`](prompts/any-ai.md) with yo
 - **Aggregates only.** The tool reads counts per method + path + status. Raw log lines, IPs, tokens and request bodies never enter it; IDs and token-like path segments are folded to `{id}`, query strings dropped.
 - **No network by default.** It prints queries; you run them with your own access. Exceptions you start yourself: `fetch elasticsearch` (your read-only key), `fetch kibana` (your browser login), `fetch victorialogs` (your VictoriaLogs URL; read-only LogsQL), `probe <url>` (a browser on the site you name), and `logging-probe send --url` (marked test requests to the staging URL you name; GET/HEAD only unless you add two explicit flags, rate-limited, no redirects followed).
 - **Nothing changes your code.** `init` writes a config and next steps, never overwrites, and keeps raw exports out of git.
-- **Traffic is untrusted.** Paths from logs are escaped in reports and in MCP output, so they can't inject Markdown or instructions. [docs/SECURITY.md](docs/SECURITY.md)
+- **Traffic is untrusted.** Paths from logs are escaped in reports; MCP output and `report --json --data-only` wrap them in an untrusted-data envelope, percent-encoded, with error texts left out unless you add `--include-error-texts`. Words in undocumented paths (customer slugs, names) are folded to `{word}` (`--words fold|hide|show`). [docs/SECURITY.md](docs/SECURITY.md)
 
 ## CI gate
 
@@ -198,11 +215,11 @@ All data in `examples/` is synthetic.
 
 - **Window.** Logs often keep 7–30 days; monthly jobs may not show up. Confidence: low < 35 days, medium < 90, high ≥ 90. APM metrics keep months — prefer them for "not called".
 - **Coverage.** Traffic that bypasses the logged layer, or endpoints that don't log, are invisible.
-- **Verified sources.** Elasticsearch/Kibana is verified on real production data; the other adapters are built from vendor docs — please report parsing problems.
+- **Verified sources.** Elasticsearch/Kibana and VictoriaLogs (Kong JSON access logs) are verified on real production data; the other adapters are built from vendor docs — please report parsing problems.
 
 ## More
 
-**Status:** v0.3.0. [docs/MORE.md](docs/MORE.md) — all flags, thresholds, path templating, framework route lists, no-logs options, FAQ · [docs/SOURCES.md](docs/SOURCES.md) — every source · [docs/MCP.md](docs/MCP.md) · [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md)
+**Status:** v0.4.0. [docs/MORE.md](docs/MORE.md) — all flags, thresholds, path templating, framework route lists, no-logs options, FAQ · [docs/SOURCES.md](docs/SOURCES.md) — every source · [docs/MCP.md](docs/MCP.md) · [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md)
 
 **Try it on your traffic and tell me what broke** — [open an issue](https://github.com/talikbaku/api-dead-ends/issues). Useful? ⭐ Star the repo.
 

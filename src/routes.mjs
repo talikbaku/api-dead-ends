@@ -43,32 +43,54 @@ export function toOpenApiPath(p) {
   return s.length > 1 ? s.replace(/\/$/, '') : s;
 }
 
+// A route path after normalising: plain URL path characters only. Anything else (a query string, a URL with a
+// scheme, quotes, spaces, "=") is not a route — e.g. the config that `rails routes` prints for a mounted app,
+// which can hold a Redis URL with its password. Such entries are dropped and counted, never kept or echoed.
+const ROUTE_PATH = /^\/[A-Za-z0-9_.~{}*%:@+!$\/-]*$/;
+// Header and separator lines of the frameworks' route listings (not counted as unrecognised).
+const HEADER = /^(?:Prefix\s+Verb\s+URI|Verb\s+URI|Method\s+URI|Domain\s+Method|URI\s+Pattern|Routes for\b|[-=+|\s]+$|Name\s+Method|-{3,})/i;
+
 /**
  * @param {string} text
  * @returns {Array<{ method: string, path: string }>}
  */
 export function parseRoutes(text) {
+  return parseRoutesDetailed(text).routes;
+}
+
+/**
+ * Parse a route list and say how many lines were not recognised (their text is never returned).
+ * @param {string} text
+ * @returns {{ routes: Array<{ method: string, path: string }>, skipped: number }}
+ */
+export function parseRoutesDetailed(text) {
   const t = String(text).trim();
   /** @type {Array<{ method: string, path: string }>} */
   const out = [];
+  let skipped = 0;
+  /** @returns {boolean} whether the path was accepted */
   const add = (/** @type {string} */ method, /** @type {string} */ path) => {
-    if (!path || !/^[/\w^<{:*]/.test(path)) return;
+    if (!path || !/^[/\w^<{:*]/.test(path) || String(path).includes('://')) { skipped++; return false; }
+    const p = toOpenApiPath(path);
+    if (!ROUTE_PATH.test(p)) { skipped++; return false; }
     const m = String(method || 'ANY').toUpperCase();
     for (const one of m.split(/[|,\s]+/).filter(Boolean)) {
       if (one === 'HEAD' && m.includes('GET')) continue; // GET|HEAD → GET
-      out.push({ method: METHODS.includes(one) ? one : 'ANY', path: toOpenApiPath(path) });
+      out.push({ method: METHODS.includes(one) ? one : 'ANY', path: p });
     }
+    return true;
   };
 
   if (t.startsWith('{') || t.startsWith('[')) {
     let json;
     try { json = JSON.parse(t); } catch { json = undefined; }
-    if (json !== undefined) { walkJson(json, add); return dedupe(out); }
+    if (json !== undefined) { walkJson(json, add); return { routes: dedupe(out), skipped }; }
   }
   for (const raw of t.split(/\r?\n/)) {
-    if (raw.length > 2000) continue; // no real route line is this long; keeps the regexes linear in practice
+    if (raw.length > 2000) { skipped++; continue; } // no real route line is this long; keeps the regexes linear in practice
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
+    if (HEADER.test(line)) continue;
     let m;
     // Flask url_map: <Rule '/x/<int:id>' (GET, HEAD, OPTIONS) -> endpoint>
     if ((m = line.match(/<Rule '([^']+)' \(([^)]*)\)/))) {
@@ -86,8 +108,11 @@ export function parseRoutes(text) {
     }
     // Django show_urls: "/path/<int:pk>/\tview\tname" — no method known
     if ((m = line.match(/^(\^?\/?[\w^][^\s]*\/?)(\s|$)/)) && /\//.test(m[1])) { add('ANY', m[1]); continue; }
+    // Rails mounted app: "name  /path  #<Engine ...>" or "name  /path  Some::Engine" — the path only, never the rest
+    if ((m = line.match(/^[\w-]+\s+(\/\S*)\s+(?:#<|[A-Z]\w*(?:::\w+)+)/))) { add('ANY', m[1]); continue; }
+    skipped++;
   }
-  return dedupe(out);
+  return { routes: dedupe(out), skipped };
 }
 
 /**

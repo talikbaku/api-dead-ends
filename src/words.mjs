@@ -1,0 +1,113 @@
+// @ts-check
+// Literal words in undocumented paths (customer slugs, names, link titles…): fold, hide or show them.
+// Developer words are in the spec (its literal segments); customer words are not.
+//   show — keep every path as it came (0.3.0 behaviour)
+//   fold — (default for the CLI) a segment position that carries several different words, with the same method and
+//          every other segment identical, becomes {word} and the calls are summed. A word seen on its own stays visible.
+//   hide — (default for agents: MCP, UTCP) every word that is not in the spec's vocabulary, after the first segment, becomes {word}.
+// Applied at report time only: usage.csv stays raw.
+
+import { matchOp } from './spec.mjs';
+import { isNoiseCandidate } from './classify.mjs';
+
+/** A literal word: letters, `_` and `-`, 2–41 characters (the same shape classify.mjs treats as a word on a parameter). */
+export const WORD = /^[a-z][a-z_-]{1,40}$/i;
+export const WORD_MODES = ['show', 'fold', 'hide'];
+
+/**
+ * Lowercase literal segments of the spec's base path and operation paths.
+ * @param {{ base?: string, ops?: Array<{ path: string }> }} spec @returns {Set<string>}
+ */
+export function specVocabulary(spec) {
+  const out = new Set();
+  for (const p of [spec?.base || '', ...(spec?.ops || []).map((o) => o.path)]) {
+    for (const seg of String(p).split('/')) if (seg && !/\{[^}]*\}/.test(seg)) out.add(seg.toLowerCase());
+  }
+  return out;
+}
+
+/**
+ * Replace words that are not in the vocabulary with {word}. The first segment is kept (it names the area: /api, /admin).
+ * @param {string} path @param {Set<string>} vocab @returns {string}
+ */
+export function maskWords(path, vocab) {
+  let first = true;
+  return String(path).split('/').map((seg) => {
+    if (!seg) return seg;
+    if (first) { first = false; return seg; }
+    return WORD.test(seg) && !vocab.has(seg.toLowerCase()) ? '{word}' : seg;
+  }).join('/');
+}
+
+/**
+ * @param {any[]} rows usage rows (with or without day/hour)
+ * @param {{ ops: any[], base?: string }} spec loaded spec
+ * @param {{ mode?: 'fold'|'hide'|'show', minSiblings?: number }} [opt]
+ * @returns {{ rows: any[], folded: Array<{ method: string, pattern: string, values: number, calls: number }> }}
+ */
+export function foldWords(rows, spec, opt = {}) {
+  const mode = opt.mode || 'fold';
+  if (mode === 'show' || !rows.length) return { rows, folded: [] };
+  const MIN = Math.max(2, opt.minSiblings ?? 3);
+  const vocab = specVocabulary(spec);
+  // Only undocumented rows; scanner paths and preflight stay as they are so noise is still recognised.
+  const cand = rows.map((r) => !isNoiseCandidate(r) && !matchOp(spec.ops, r.method, r.path));
+  /** @type {Array<string[] | null>} */
+  const segs = rows.map((r, i) => (cand[i] ? String(r.path).split('/') : null));
+  const isWord = (/** @type {string} */ s) => WORD.test(s) && !vocab.has(s.toLowerCase());
+  // Only-404/405 rows (broken client URLs) are grouped apart, so merging never turns them into undocumented endpoints.
+  const nf = (/** @type {any} */ r) => { let all = 0, n = 0; for (const [c, k] of r.status || []) { all += k; if (c === '404' || c === '405') n += k; } return all > 0 && n === all ? 'nf' : ''; };
+
+  /** @type {Set<string>} "row index #segment" to replace */
+  const mark = new Set();
+  if (mode === 'hide') {
+    segs.forEach((s, i) => {
+      if (!s) return;
+      let first = true;
+      s.forEach((seg, j) => { if (!seg) return; if (first) { first = false; return; } if (isWord(seg)) mark.add(`${i}#${j}`); });
+    });
+  } else {
+    /** @type {Map<string, { values: Set<string>, members: Array<[number, number]> }>} */
+    const groups = new Map();
+    segs.forEach((s, i) => {
+      if (!s) return;
+      s.forEach((seg, j) => {
+        if (!seg || !isWord(seg)) return;
+        const k = `${rows[i].method} ${nf(rows[i])} ${s.map((x, q) => (q === j ? '\u0000' : x)).join('/')}`;
+        const g = groups.get(k) || { values: new Set(), members: [] };
+        g.values.add(seg.toLowerCase());
+        g.members.push([i, j]);
+        groups.set(k, g);
+      });
+    });
+    for (const g of groups.values()) if (g.values.size >= MIN) for (const [i, j] of g.members) mark.add(`${i}#${j}`);
+  }
+  if (!mark.size) return { rows, folded: [] };
+
+  /** @type {Map<string, any>} */
+  const acc = new Map();
+  /** @type {Map<string, { method: string, pattern: string, paths: Set<string>, calls: number }>} */
+  const pats = new Map();
+  rows.forEach((r, i) => {
+    let path = r.path;
+    const s = segs[i];
+    if (s && s.some((_, j) => mark.has(`${i}#${j}`))) {
+      path = s.map((seg, j) => (mark.has(`${i}#${j}`) ? '{word}' : seg)).join('/');
+      const pk = `${r.method} ${path}`;
+      const p = pats.get(pk) || { method: r.method, pattern: path, paths: new Set(), calls: 0 };
+      p.paths.add(r.path);
+      p.calls += r.calls;
+      pats.set(pk, p);
+    }
+    const key = `${r.method} ${path} ${r.day || ''} ${r.hour || ''}`;
+    const o = acc.get(key);
+    if (!o) { acc.set(key, { ...r, path, status: new Map(r.status || []) }); return; }
+    o.calls += r.calls;
+    if (r.first_seen && (!o.first_seen || r.first_seen < o.first_seen)) o.first_seen = r.first_seen;
+    if (r.last_seen && r.last_seen > o.last_seen) o.last_seen = r.last_seen;
+    for (const [c, n] of r.status || []) o.status.set(c, (o.status.get(c) || 0) + n);
+  });
+  const folded = [...pats.values()].map((p) => ({ method: p.method, pattern: p.pattern, values: p.paths.size, calls: p.calls }))
+    .sort((a, b) => b.calls - a.calls || a.pattern.localeCompare(b.pattern));
+  return { rows: [...acc.values()], folded };
+}

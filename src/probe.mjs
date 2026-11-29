@@ -8,8 +8,10 @@
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { isAbsolute } from 'node:path';
 import { templatePath } from './template.mjs';
 import { matchOp } from './spec.mjs';
+import { UNSAFE } from './textsafe.mjs';
 
 const SKIP_LINK = /log-?out|sign-?out|log-?off|delete|remove|destroy|unsubscribe|cancel|deactivate|disable|revoke|purge|reset|clear|close|archive|approve|reject|confirm|pay|checkout\/(submit|confirm)|\.(pdf|zip|gz|dmg|exe|csv|xlsx?|docx?|png|jpe?g|gif|svg|mp4|webm)(\?|$)/i;
 /** Never follow links into API paths, and judge the decoded URL (/log%6Fut is /logout). @param {URL} u */
@@ -25,13 +27,22 @@ function keyOf(req) {
   return `${req.method()} ${u.host}${u.pathname}${u.search} ${h}`;
 }
 
-/** Load Playwright from the user's project first, then from wherever Node can find it. */
-export async function loadPlaywright(cwd = process.cwd()) {
+/** How to point the tool at a Playwright installed in your own project (printed in errors). */
+export const PLAYWRIGHT_HINT = 'install Playwright next to api-dead-ends (npm i -g playwright && npx playwright install chromium), or point API_DEAD_ENDS_PLAYWRIGHT at one you trust: API_DEAD_ENDS_PLAYWRIGHT=$(node -p "require.resolve(\'playwright\')")';
+
+/**
+ * Load Playwright only from API_DEAD_ENDS_PLAYWRIGHT (an absolute path or file: URL you chose) or from where
+ * api-dead-ends itself is installed. Never from the current folder: in an untrusted checkout, a planted
+ * node_modules/playwright would run with your rights.
+ */
+export async function loadPlaywright() {
   const tries = [];
-  if (process.env.API_DEAD_ENDS_PLAYWRIGHT) tries.push(process.env.API_DEAD_ENDS_PLAYWRIGHT);
-  for (const base of [cwd + '/', import.meta.url]) {
-    try { tries.push(createRequire(base).resolve('playwright')); } catch { /* not there */ }
+  const env = process.env.API_DEAD_ENDS_PLAYWRIGHT;
+  if (env) {
+    if (!(env.startsWith('file:') || isAbsolute(env))) throw new Error('API_DEAD_ENDS_PLAYWRIGHT must be an absolute path or a file: URL');
+    tries.push(env);
   }
+  try { tries.push(createRequire(import.meta.url).resolve('playwright')); } catch { /* not there */ }
   for (const t of tries) {
     try { const m = await import(t.startsWith('file:') ? t : pathToFileURL(t).href); return m.chromium ? m : m.default; } catch { /* next */ }
   }
@@ -43,7 +54,7 @@ export async function loadPlaywright(cwd = process.cwd()) {
  */
 export async function probe(o) {
   const pw = await loadPlaywright();
-  if (!pw) throw new Error('probe needs Playwright in your project (npm i -D playwright && npx playwright install chromium), or set API_DEAD_ENDS_PLAYWRIGHT to its path');
+  if (!pw) throw new Error(`probe needs Playwright: ${PLAYWRIGHT_HINT}`);
   const log = o.log || (() => {});
   const start = new URL(o.url);
   if (!/^https?:$/.test(start.protocol)) throw new Error('probe: only http(s) URLs');
@@ -181,7 +192,7 @@ export async function probe(o) {
 
 /** @param {any} p */
 export function probeToMarkdown(p) {
-  const code = (/** @type {string} */ s) => `\`${String(s).replace(/[\u0000-\u001f`|]/g, ' ')}\``;
+  const code = (/** @type {string} */ s) => `\`${String(s).replace(UNSAFE, ' ').replace(/[`|]/g, ' ')}\``;
   const L = [`# api-dead-ends probe: ${code(p.url)}`, '', `${p.pages} pages, ${p.requests} API requests. ${p.note}`, ''];
   const bad = p.rows.filter((/** @type {any} */ r) => r.problem);
   L.push('## Problems', '');

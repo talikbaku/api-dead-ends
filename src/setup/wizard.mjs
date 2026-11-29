@@ -4,7 +4,8 @@
 // Writes only into the repo: api-dead-ends.config.json and .api-dead-ends/. Never overwrites without --force.
 
 import { createInterface } from 'node:readline';
-import { writeFile, mkdir, readdir, rmdir, lstat } from 'node:fs/promises';
+import { mkdir, readdir, rmdir, lstat } from 'node:fs/promises';
+import { writeSafe } from '../safewrite.mjs';
 import { join, basename, resolve, relative } from 'node:path';
 import { detectProject } from './detect.mjs';
 import { NPX, MCP_PKG } from '../dist.mjs';
@@ -126,9 +127,11 @@ export async function runInit(io) {
 
   for (const p of ['.api-dead-ends', ...files.map(([x]) => x)]) if (await isLink(join(root, p))) throw new UsageError(`${p} is a symbolic link — refusing to write through it.`);
   if (!f.force) for (const [p] of files) if (await exists(join(root, p)) && !p.endsWith('.gitignore')) throw new UsageError(`${p} already exists. Re-run with --force to overwrite.`);
+  for (const s of services) if (await isLink(join(root, '.api-dead-ends', s.name))) throw new UsageError(`.api-dead-ends/${s.name} is a symbolic link — refusing to write through it.`);
   for (const s of services) await mkdir(join(root, '.api-dead-ends', s.name), { recursive: true });
   if (f.force) await pruneEmptyDirs(join(root, '.api-dead-ends'), new Set(services.map((s) => s.name)));
-  for (const [p, body] of files) if (f.force || !(await exists(join(root, p)))) await writeFile(join(root, p), body, { flag: f.force ? 'w' : 'wx' });
+  // writeSafe: never follows a symlink planted at the target, even one created after the checks above
+  for (const [p, body] of files) if (f.force || !(await exists(join(root, p)))) await writeSafe(join(root, p), body);
 
   say('');
   say(src.id === 'none'

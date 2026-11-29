@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "api": {
     "title": "Shop API (demo)",
     "version": "1.4.2",
@@ -9,7 +9,8 @@
     "days": 30,
     "from": "2026-10-26T00:00:00.000Z",
     "to": "2026-11-24T00:00:00.000Z",
-    "confidence": "low"
+    "confidence": "low",
+    "excludedToday": null
   },
   "totals": {
     "operations": 26,
@@ -26,7 +27,8 @@
     "serverErrors": 2,
     "serverErrorsBelowThreshold": 3,
     "clientErrors": 1,
-    "ambiguous": 0
+    "ambiguous": 0,
+    "twinsMerged": 0
   },
   "thresholds": {
     "rare": 100,
@@ -2599,6 +2601,6 @@
   ],
   "tool": {
     "name": "api-dead-ends",
-    "version": "0.3.0"
+    "version": "0.4.0"
   }
 }

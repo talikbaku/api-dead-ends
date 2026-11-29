@@ -7,9 +7,10 @@
 import { maskText, goodTraceId } from './errortexts.mjs';
 import { templatePath } from '../template.mjs';
 import { cleanText } from '../usage.mjs';
+import { UNSAFE } from '../textsafe.mjs';
 
-/** Strip control, C1 and bidi characters before printing server text. @param {unknown} x */
-const plain = (x) => String(x).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ');
+/** Strip control, zero-width and bidi characters before printing server text. @param {unknown} x */
+const plain = (x) => String(x).replace(UNSAFE, ' ');
 
 /** A JSON array that LogsQL stats return as a string (uniq_values). @param {unknown} x @returns {unknown[]} */
 function jsonArray(x) {
@@ -24,7 +25,22 @@ export const VL_CANDIDATES = {
   path: ['http.route', 'path', 'request.uri', 'url.path', 'uri', 'http.target', 'url.original', 'request_uri', 'req.url', 'request.path'],
   status: ['status', 'response.status', 'http.response.status_code', 'http.status_code', 'status_code', 'http_status', 'res.statusCode', 'response_code'],
   trace: ['trace_id', 'traceId', 'trace.id', 'x-trace-id', 'traceid', 'request_id', 'x-request-id'],
+  host: ['host', 'http.host', 'request.host', 'url.domain', 'server.address', 'http.request.header.host', 'authority', 'x-forwarded-host'],
+  level: ['level', 'log.level', 'severity', 'severity_text', 'levelname', 'lvl'],
 };
+
+/** Default text match for error records when no level field exists (LogsQL regexp on the message field). */
+export const DEFAULT_ERROR_MATCH = '(?i)(error|exception|fatal|panic|traceback|failed|failure|timeout|refused|denied|undefined|nil|null pointer)';
+/** Level values that count as errors. */
+const ERROR_LEVELS = '(?i)^(err|error|fatal|crit|critical|alert|emerg|emergency|panic|severe)';
+const WARN_LEVELS = '(?i)^(warn|warning|err|error|fatal|crit|critical|alert|emerg|emergency|panic|severe)';
+
+/** A comma-separated list of names → LogsQL in(...) values. @param {string|string[]} x */
+function inList(x) {
+  const a = (Array.isArray(x) ? x : String(x).split(',')).map((v) => String(v).trim()).filter(Boolean);
+  if (!a.length) throw new Error('empty list');
+  return a.map((v) => JSON.stringify(v)).join(',');
+}
 
 /** LogsQL field name: plain names as is, anything else quoted. @param {string} f */
 export function fq(f) {
@@ -34,7 +50,7 @@ export function fq(f) {
 /**
  * Pick the most filled field of each kind. Explicit names win.
  * @param {Map<string, number>} hits field name → records that have it
- * @param {{ methodField?: string, pathField?: string, statusField?: string, traceField?: string }} [o]
+ * @param {{ methodField?: string, pathField?: string, statusField?: string, traceField?: string, hostField?: string }} [o]
  */
 export function pickVlFields(hits, o = {}) {
   const best = (/** @type {string[]} */ c) => c.filter((n) => (hits.get(n) || 0) > 0).sort((a, b) => (hits.get(b) || 0) - (hits.get(a) || 0))[0] || null;
@@ -43,6 +59,7 @@ export function pickVlFields(hits, o = {}) {
     pathField: o.pathField || best(VL_CANDIDATES.path),
     statusField: o.statusField || best(VL_CANDIDATES.status),
     traceField: o.traceField || best(VL_CANDIDATES.trace),
+    hostField: o.hostField || best(VL_CANDIDATES.host),
   };
 }
 
@@ -73,7 +90,8 @@ export function baseFilter(o) {
  * @typedef {(path: string, params: Record<string, string>) => Promise<string>} VlRequest  returns the response body
  * @typedef {{ service?: string, serviceField?: string, accessFilter?: string, excludeFilter?: string, days?: number,
  *   daily?: boolean, hourly?: boolean, methodField?: string, pathField?: string, statusField?: string, traceField?: string,
- *   errorField?: string, errors?: boolean, errorHours?: number, maxRows?: number, now?: number, keep?: Iterable<string>, log?: (s: string) => void }} VlOptions
+ *   errorField?: string, errors?: boolean, errorHours?: number, maxRows?: number, now?: number, keep?: Iterable<string>, log?: (s: string) => void,
+ *   errorService?: string, errorLevel?: string, errorMatch?: string, host?: string, hostField?: string }} VlOptions
  */
 
 /** @param {VlRequest} request @param {VlOptions} o */
@@ -81,7 +99,7 @@ export async function fetchVictoriaLogs(request, o) {
   const log = o.log || (() => {});
   const now = o.now ?? Date.now();
   const days = o.days ?? 7;
-  const base = baseFilter(o);
+  let base = baseFilter(o);
   const iso = (/** @type {number} */ t) => new Date(t).toISOString();
 
   // 1. detect fields on the last day of data
@@ -95,7 +113,22 @@ export async function fetchVictoriaLogs(request, o) {
     const names = plain([...hits.keys()].filter((n) => !n.startsWith('_')).slice(0, 40).join(', ')).slice(0, 600);
     throw new Error(`VictoriaLogs: could not find the ${!F.methodField ? 'method' : !F.pathField ? 'path' : 'status'} field. Fields seen: ${names}. Pass --method-field / --path-field / --status-field.`);
   }
-  log(plain(`Fields: method=${F.methodField} path=${F.pathField} status=${F.statusField}${F.traceField ? ` trace=${F.traceField}` : ''}`));
+  log(plain(`Fields: method=${F.methodField} path=${F.pathField} status=${F.statusField}${F.traceField ? ` trace=${F.traceField}` : ''}${F.hostField ? ` host=${F.hostField}` : ''}`));
+
+  // 1b. one API or several? Gateways log every host they serve; mixing them makes other APIs look undocumented.
+  if (o.host) {
+    if (!F.hostField) throw new Error('VictoriaLogs: --host given but no host field found. Pass --host-field.');
+    base = `${base} ${fq(F.hostField)}:in(${inList(o.host)})`;
+    log(plain(`Host filter: ${F.hostField} in ${o.host}`.slice(0, 200)));
+  } else if (F.hostField && !(o.accessFilter || '').includes(F.hostField)) {
+    const h = fq(F.hostField);
+    const hq = `${base} ${h}:* | stats by (${h}) count() n | sort by (n desc) | limit 6`;
+    const hostsSeen = parseLines(await request('/select/logsql/query', { query: hq, start: iso(now - 864e5), end: iso(now) }))
+      .map((j) => ({ v: plain(j[F.hostField] ?? '').slice(0, 60), n: Number(j.n) || 0 })).filter((x) => x.v);
+    if (hostsSeen.length > 1) {
+      log(`WARNING: ${plain(F.hostField)} has ${hostsSeen.length > 5 ? 'more than 5' : hostsSeen.length} values in the last 24 h (top: ${hostsSeen.slice(0, 5).map((x) => `${x.v} (${x.n})`).join(', ')}). If these are different APIs, pass --host <name> to keep one: other APIs' endpoints would show up as undocumented. A host field may also be a machine name; then ignore this.`);
+    }
+  }
 
   // 2. usage, one day at a time
   const m = fq(F.methodField), p = fq(F.pathField), s = fq(F.statusField);
@@ -136,7 +169,10 @@ export async function fetchVictoriaLogs(request, o) {
     else {
       if (/request/i.test(F.traceField)) log(`Note: ${plain(F.traceField)} is a request id set by clients; error texts are taken only from records that share it.`);
       // the usage table is the main result: a failure here must not lose it
-      try { errors = await collectVlErrors(request, { ...F, traceField: F.traceField, base, errorField: o.errorField || '_msg', hours: o.errorHours ?? 24, now, keep: o.keep ? new Set(o.keep) : undefined }); }
+      try {
+        errors = await collectVlErrors(request, { ...F, traceField: F.traceField, base, errorField: o.errorField || '_msg', hours: o.errorHours ?? 24, now, keep: o.keep ? new Set(o.keep) : undefined,
+          errorService: o.errorService, serviceField: o.serviceField, errorLevel: o.errorLevel, errorMatch: o.errorMatch, log });
+      }
       catch (e) { log(`Error texts skipped: ${plain(String(/** @type {Error} */ (e).message)).slice(0, 200)}`); }
     }
   }
@@ -144,22 +180,53 @@ export async function fetchVictoriaLogs(request, o) {
 }
 
 /**
+ * Error texts behind 5xx. Reads only records that (1) share a trace id with a 5xx access record, (2) have no
+ * status (application logs, not access lines), (3) are error-level — by the level field when there is one,
+ * otherwise by an error-looking message — and (4) come from --error-service when given. Trace ids that appear on
+ * more than one access record are dropped: a client can resend a trace id (traceparent) to pull in other logs.
  * @param {VlRequest} request
- * @param {{ methodField: string, pathField: string, statusField: string, traceField: string, errorField: string, base: string, hours: number, now: number, top?: number, keep?: Set<string> }} o
+ * @param {{ methodField: string, pathField: string, statusField: string, traceField: string, errorField: string, base: string, hours: number, now: number,
+ *   top?: number, keep?: Set<string>, errorService?: string, serviceField?: string, errorLevel?: string, errorMatch?: string, levelField?: string, log?: (s: string) => void }} o
  */
 export async function collectVlErrors(request, o) {
+  const log = o.log || (() => {});
   const iso = (/** @type {number} */ t) => new Date(t).toISOString();
   const range = { start: iso(o.now - o.hours * 3600e3), end: iso(o.now) };
   const m = fq(o.methodField), p = fq(o.pathField), s = fq(o.statusField), tr = fq(o.traceField), ef = fq(o.errorField);
+  const level = o.errorLevel || 'error';
+  if (!['error', 'warn', 'any'].includes(level)) throw new Error('--error-level must be error, warn or any');
+  // filters on the error records
+  const svcF = o.errorService ? `${fq(o.serviceField || 'container_name')}:in(${inList(o.errorService)})` : '';
+  let levelField = o.levelField || null;
+  if (level !== 'any' && !levelField) {
+    // the level field of the application logs (not of the gateway): look at records without a status
+    const fn = await request('/select/logsql/field_names', { query: `${tr}:* -${s}:* ${svcF}`.trim(), ...range });
+    /** @type {Map<string, number>} */
+    const h = new Map();
+    for (const x of parseFieldNames(fn)) h.set(x.value, x.hits);
+    levelField = VL_CANDIDATES.level.filter((n) => (h.get(n) || 0) > 0).sort((a, b) => (h.get(b) || 0) - (h.get(a) || 0))[0] || null;
+  }
+  const lvlF = level === 'any' ? ''
+    : levelField ? `${fq(levelField)}:~${JSON.stringify(level === 'warn' ? WARN_LEVELS : ERROR_LEVELS)}`
+      : `${ef}:~${JSON.stringify(o.errorMatch || DEFAULT_ERROR_MATCH)}`;
   const topQ = `${o.base} ${s}:>=500 ${tr}:* | ${foldPipes(o.pathField)} | stats by (${m}, ${p}) count() e5, uniq_values(${tr}) limit 300 traces | sort by (e5 desc) | limit ${o.top ?? 5}`;
   const top = parseLines(await request('/select/logsql/query', { query: topQ, ...range }));
   const endpoints = [];
+  let reused = 0;
   for (const b of top) {
-    const traces = jsonArray(b.traces).map(String).filter(goodTraceId);
+    let traces = jsonArray(b.traces).map(String).filter(goodTraceId);
+    if (traces.length) {
+      // a trace id on more than one access record was resent by a client (or reused): never read its logs
+      const rq = `${o.base} ${tr}:in(${traces.map((x) => JSON.stringify(x)).join(',')}) | stats by (${tr}) count() n | filter n:>1`;
+      const many = new Set(parseLines(await request('/select/logsql/query', { query: rq, ...range })).map((x) => String(x[o.traceField] ?? '')));
+      const before = traces.length;
+      traces = traces.filter((x) => !many.has(x));
+      reused += before - traces.length;
+    }
     const messages = [];
     if (traces.length) {
-      // not limited to the service: the error is usually written by the app behind the gateway
-      const q = `${tr}:in(${traces.map((x) => JSON.stringify(x)).join(',')}) -${s}:* ${ef}:* | stats by (${ef}) count() n, min(_time) first, uniq_values(${tr}) limit 1 ex | sort by (n desc) | limit 50`;
+      // not limited to the gateway: the error is usually written by the app behind it (narrow with --error-service)
+      const q = `${tr}:in(${traces.map((x) => JSON.stringify(x)).join(',')}) -${s}:* ${ef}:* ${svcF} ${lvlF} | stats by (${ef}) count() n, min(_time) first, uniq_values(${tr}) limit 1 ex | sort by (n desc) | limit 50`.replace(/ {2,}/g, ' ');
       /** @type {Map<string, { text: string, count: number, firstSeen: string, trace: string }>} */
       const grouped = new Map();
       for (const x of parseLines(await request('/select/logsql/query', { query: q, ...range }))) {
@@ -175,10 +242,15 @@ export async function collectVlErrors(request, o) {
     const m0 = String(b[o.methodField] || '').toUpperCase();
     endpoints.push({ method: /^[A-Z]{1,10}$/.test(m0) ? m0 : 'OTHER', path: cleanText(templatePath(String(b[o.pathField] || ''), { keep: o.keep })), errors5xx: Number(b.e5) || 0, traces: traces.length, messages });
   }
+  if (reused) log(`Error texts: ${reused} trace id(s) seen on more than one request were skipped.`);
+  const how = [
+    level === 'any' ? 'any level' : levelField ? `${levelField} = ${level}${level === 'warn' ? ' or worse' : ''}` : `message matches an error pattern${o.errorMatch ? ' (--error-match)' : ''}`,
+    o.errorService ? `services: ${o.errorService}` : 'any service',
+  ].join('; ');
   return {
     since: `last ${o.hours} h`,
-    note: `Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h. Digits, UUIDs and e-mails masked.`,
-    fields: { trace: o.traceField, error: o.errorField },
+    note: plain(`Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h; ${how}; trace ids shared by several requests skipped. Digits, UUIDs, e-mails and secret-looking values masked.`).slice(0, 400),
+    fields: { trace: o.traceField, error: o.errorField, ...(levelField && level !== 'any' ? { level: levelField } : {}) },
     endpoints,
   };
 }

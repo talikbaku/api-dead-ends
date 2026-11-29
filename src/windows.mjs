@@ -2,7 +2,7 @@
 // Time windows over a per-day usage table: the whole period, the last 7, 3 and 1 days.
 // A window is "the last N days that have data" (ending at the latest day in the table, not today).
 
-import { classify, sumStatus } from './classify.mjs';
+import { classify, sumStatus, opKey, twinPaths, twinsOn } from './classify.mjs';
 import { addRow } from './usage.mjs';
 import { matchOp } from './spec.mjs';
 
@@ -37,10 +37,11 @@ export function computeWindows(rows, spec, opt = {}) {
   const series = {};
   const all = windows.all;
   const idx = new Map(days.map((d, i) => [d, i]));
+  const tw = twinsOn(spec, opt) ? twinPaths(spec) : undefined; // keys match the endpoints (PUT|PATCH twins)
   for (const r of rows) {
     if (!r.day) continue;
     const op = matchOp(spec.ops, r.method, r.path);
-    const k = op ? `${op.method} ${op.path}` : `${r.method} ${r.path}`;
+    const k = op ? opKey(op, tw) : `${r.method} ${r.path}`;
     const s = (series[k] ||= { calls: Array(days.length).fill(0), e5: Array(days.length).fill(0) });
     const i = /** @type {number} */ (idx.get(r.day));
     s.calls[i] += r.calls;
@@ -69,7 +70,8 @@ export function computeWindows(rows, spec, opt = {}) {
     }
   }
   spikes.sort((a, b) => b.errors5xx - a.errors5xx);
-  return { days, windows, series, spikes, droppedToday };
+  // excludedDay: the partial day that was left out (reports say so next to the numbers).
+  return { days, windows, series, spikes, droppedToday, excludedDay: droppedToday ? today : null };
 }
 
 /** @param {string} day @param {number} n */

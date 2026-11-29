@@ -3,6 +3,7 @@
 // Row: { method, path, calls, first_seen?, last_seen?, status: Map<code, count> }
 // CSV: method,path,calls,first_seen,last_seen,status   (status = "200:10|500:2")
 
+import { stripUnsafe } from './textsafe.mjs';
 import { templatePath } from './template.mjs';
 
 /**
@@ -107,9 +108,13 @@ function dayOf(v) {
   return iso ? iso.slice(0, 10) : '';
 }
 
-/** Drop control characters (newlines would break Markdown tables and could smuggle text into AI prompts). @param {string} s */
+/**
+ * Drop control, zero-width and bidi characters (newlines would break Markdown tables and could smuggle text into
+ * AI prompts; bidi controls can reorder what a reader sees). Same character class as maskText.
+ * @param {string} s
+ */
 export function cleanText(s) {
-  return String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').slice(0, 300);
+  return stripUnsafe(s, 300);
 }
 
 /** Only real dates survive; anything else (e.g. "=cmd|...") becomes empty. @param {unknown} v */

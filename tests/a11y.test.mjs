@@ -60,7 +60,7 @@ test('report.md and report.json: per-day numbers for endpoints with 5xx', () => 
   assert.match(md, /\| 2026-03-01 \| 100 \| 0 \|/);
   assert.equal(md.includes('### GET `/b`'), false, 'no table for endpoints without 5xx');
   const j = JSON.parse(toJson(r, { spikes: win.spikes }));
-  assert.equal(j.schemaVersion, 1);
+  assert.equal(j.schemaVersion, 2);
   assert.deepEqual(j.perDay.days, days);
   assert.deepEqual(j.perDay.endpoints['GET /a'].errors5xx, [0, 0, 0, 0, 40]);
   assert.deepEqual(j.perDay.endpoints['GET /b'].calls, [50, 50, 50, 50, 50]);

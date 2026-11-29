@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 — 2026-11-29
+
+Based on a field report from a team that ran 0.3.0 on production and staging gateway logs (VictoriaLogs, Kong JSON access logs, a Rails route list as the spec).
+
+- **E2E coverage:** `report --e2e` lists API operations an end-to-end run never reached. Covered only by a response other than `--e2e-ignore` (default 401, 403, 404; 5xx counts as covered); buckets: covered / only ignored codes / never called / status unclear. Counts today's rows. In report.md, report.html (new tab), report.json and the terminal summary.
+- **PUT/PATCH twins:** for route-derived specs the same-path PUT and PATCH are one operation `PUT|PATCH`, so a client that only sends PATCH does not make PUT look "not called". `--twins on|off` overrides.
+- **Words in undocumented paths:** `--words fold|hide|show`. CLI default `fold` (a path position with 3+ different words becomes `{word}`); MCP and UTCP default `hide`; `show` is the 0.3.0 behaviour. Words in the spec are never folded; "possibly separate routes" show words that are not in the spec as `{word}`. Old baselines still match folded paths.
+- **Several hosts behind one gateway:** `fetch victorialogs --host a,b` (`--host-field`); without it, a warning when the host field has more than one value.
+- **Today:** the partial day that was left out is named in the terminal summary, report.md, report.html and report.json (`window.excludedToday`), not only on stderr.
+- **Agents:** MCP `analyze_usage` / `write_report` and `report --json --data-only` (or `--out DIR --data-only` → `report.agent.json`) return an untrusted-data envelope with percent-encoded paths; error texts only with `--include-error-texts` / `includeErrorTexts`. `analyze_usage` leaves today out like `write_report` (`includeToday`), and takes `words`, `twins`, `e2e`. UTCP `analyze_usage` uses the data-only report.
+- **Security, `--errors`:** reads only error-level records (or error-looking messages without a level field; `--error-level error|warn|any`, `--error-match`), optionally only from `--error-service a,b`, and skips trace ids shared by several requests (a client-chosen `traceparent` cannot pull other requests' logs in). VictoriaLogs and Kibana.
+- **Security, masking:** Ruby `"key"=>"value"`, quoted `key: "two words"`, escaped JSON, PEM private keys and more secret key names; lines cut to 4 KB before masking (no slow regexes on huge lines); report text strips bidi and invisible format characters like the masking does. What is not masked is documented (docs/MORE.md).
+- **Security, route lists:** `spec from-routes -` reads stdin, so `bin/rails routes | api-dead-ends spec from-routes - -o openapi.json` needs no saved dump (with Action Cable mounted, `rails routes` prints the Redis URL with its password — README warning). Only METHOD + path is kept; entries with a query string, a URL, quotes or spaces are dropped; unrecognised lines are counted, never printed. Rails mount lines keep `ANY /path` only.
+- **Security, files and code loading:** `probe` and `fetch kibana` load Playwright only from `API_DEAD_ENDS_PLAYWRIGHT` (absolute path) or from where api-dead-ends is installed, never from the current folder. `init` writes every file through the symlink-safe writer (temp file + rename) and refuses a symlinked `.api-dead-ends/<service>` folder.
+- **Supply chain:** every printed command (NEXT-STEPS.md, AGENT.md, MCP `setup_plan`) is pinned: `npx api-dead-ends@0.4.0`. The Claude Code marketplace installs the plugin from tag `v0.4.0` instead of the main branch. docs/SECURITY.md shows how to verify the npm tarball against the tag.
+- The Node 20 end-of-life note is shown only for commands that use the network (`fetch`, `probe`, `logging-probe send`); `API_DEAD_ENDS_NO_NODE_NOTE=1` hides it.
+- **Breaking for scripts:** `report.json` `schemaVersion` is 2 (twins as `PUT|PATCH`, folded `{word}` paths, `window.excludedToday`, optional `e2e` and `folded`); MCP `structuredContent` of `analyze_usage` / `write_report` is the envelope. Rails NEXT-STEPS use the stdin pipe.
+
 ## 0.3.0 — 2026-11-27
 
 - YAML OpenAPI/Swagger specs are read everywhere a spec is read (CLI, MCP, `init`), with a built-in zero-dependency YAML reader: anchors and merges with an expansion cap, `__proto__` refused, errors give the line but never quote the file. Supports explicit `? key` entries (PyYAML output), block/flow scalars, core tags (`!!int`, `!!bool`, `!!map`, `!!seq`…; a value or collection that does not fit its tag is an error); flow-style specs that fail report the YAML reason and line; aliases are capped by nodes, characters and depth.

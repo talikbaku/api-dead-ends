@@ -4,15 +4,21 @@
 import { formatStatus } from './usage.mjs';
 import { RISKY } from './classify.mjs';
 import { hourLabel, rps } from './changes.mjs';
+import { UNSAFE } from './textsafe.mjs';
+import { e2eToMarkdown } from './e2e.mjs';
 
-/** @param {ReturnType<typeof import('./classify.mjs').classify>} r @param {{ spikes?: any[], toolVersion?: string, duplicates?: any, probe?: any, changes?: any, errors?: any }} [extra] */
+/**
+ * @param {ReturnType<typeof import('./classify.mjs').classify>} r
+ * @param {{ spikes?: any[], toolVersion?: string, duplicates?: any, probe?: any, changes?: any, errors?: any, e2e?: any, excludedToday?: string|null, folded?: any[] }} [extra]
+ */
 export function toJson(r, extra = {}) {
   const fix = (/** @type {any} */ x) => ({ ...x, status: Object.fromEntries(x.status) });
   const brief = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx });
   return JSON.stringify(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       ...r,
+      window: { ...r.window, excludedToday: extra.excludedToday || null },
       endpoints: r.endpoints.map(fix),
       shadow: r.shadow.map(fix),
       noise: r.noise.map(fix),
@@ -20,6 +26,8 @@ export function toJson(r, extra = {}) {
       errorsBelow: r.errorsBelow.map(brief),
       clientErrors: r.clientErrors.map(fix),
       spikes: extra.spikes || [],
+      ...(extra.e2e ? { e2e: extra.e2e } : {}),
+      ...(extra.folded?.length ? { folded: extra.folded } : {}),
       ...(extra.duplicates ? { duplicates: extra.duplicates } : {}),
       ...(extra.changes ? { changes: extra.changes } : {}),
       ...(extra.errors ? { errors: extra.errors } : {}),
@@ -33,13 +41,13 @@ export function toJson(r, extra = {}) {
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
- * @param {{ top?: number, spikes?: any[], duplicates?: any, probe?: any, changes?: any, tz?: string, errors?: any }} [opt]
+ * @param {{ top?: number, spikes?: any[], duplicates?: any, probe?: any, changes?: any, tz?: string, errors?: any, e2e?: any, excludedToday?: string|null, folded?: any[] }} [opt]
  */
 export function toMarkdown(r, opt = {}) {
   const TOP = opt.top ?? 60;
   const n = (/** @type {number} */ x) => x.toLocaleString('en-US');
-  const code = (/** @type {string} */ s) => `\`${String(s).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/`/g, "'").replace(/\|/g, '\\|')}\``;
-  const txt = (/** @type {string} */ s) => String(s).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/[|`*_<>#\[\]]/g, (c) => `\\${c}`).slice(0, 240);
+  const code = (/** @type {string} */ s) => `\`${String(s).replace(UNSAFE, ' ').replace(/`/g, "'").replace(/\|/g, '\\|')}\``;
+  const txt = (/** @type {string} */ s) => String(s).replace(UNSAFE, ' ').replace(/[|`*_<>#\[\]]/g, (c) => `\\${c}`).slice(0, 240);
   const st = (/** @type {Map<string, number>} */ m, k = 4) => formatStatus(m).split('|').slice(0, k).join(' ');
   const day = (/** @type {string} */ s) => (s ? s.slice(0, 10) : '');
   const pct = (/** @type {number} */ a, /** @type {number} */ b) => `${((a / b) * 100).toFixed(2)}%`;
@@ -58,6 +66,7 @@ export function toMarkdown(r, opt = {}) {
   const E = r.endpoints;
   const winTxt = r.window.days ? pl(r.window.days, 'day') : 'an unknown window (the source gave no dates — pass --days N)';
   L.push('## Summary', '');
+  if (opt.excludedToday) L.push(`> **Today (${txt(opt.excludedToday)}) is not counted**: it is a partial day. Pass \`--include-today\` to count it.`, '');
   const below5 = r.errorsBelow.reduce((a, e) => a + e.errors5xx, 0);
   L.push(`- **${pl(t.serverErrors, 'endpoint')} with server errors** (5xx ≥ ${+(th.errorShare * 100).toFixed(3)}% of calls and ≥ ${th.errorMin} responses)${t.serverErrorsBelowThreshold ? ` — **and ${n(below5)} more 5xx on ${pl(t.serverErrorsBelowThreshold, 'endpoint')} below that threshold**` : ''}.`);
   if ((opt.spikes || []).length) L.push(`- **${pl(opt.spikes.length, 'recent spike')}**: 5xx over the threshold in the last days and ≥ 3× the days before.`);
@@ -66,6 +75,7 @@ export function toMarkdown(r, opt = {}) {
   L.push(`- **${pl(t.not_seen, 'endpoint')} not called** in ${winTxt}${t.rare ? `, ${t.rare} rare` : ''}${t.deprecated_in_use ? `, ${t.deprecated_in_use} deprecated but still called` : ''}. Confidence: **${r.window.confidence}**.`);
   L.push(`- ${n(t.requests)} requests in ${pl(t.rows, 'method+path pair')}${r.window.from ? `, ${day(r.window.from)} – ${day(r.window.to)}` : ''}. Operations documented in the spec: ${t.operations} (undocumented ones are counted separately above).`, '');
   L.push('> "Not called" means not seen in this window — not "dead". Monthly jobs, partners and old clients may call less often, and endpoints that do not log are invisible. Treat it as a recommendation to check, never as a reason to delete.', '');
+  if (opt.e2e) L.push(e2eToMarkdown(opt.e2e), '');
 
   const sec = (/** @type {string} */ ttl, /** @type {string[]} */ head, /** @type {string[][]} */ rows, /** @type {string} */ note = '') => {
     L.push(`## ${ttl}`, '');
@@ -135,10 +145,12 @@ export function toMarkdown(r, opt = {}) {
     r.clientErrors.map((e) => [e.method, code(e.path), n(e.calls), n(e.errors4xx), pct(e.errors4xx, e.calls), st(e.status)]));
   const why = (/** @type {any} */ s) => (s.kind === 'method_not_in_spec' ? 'path exists, method does not' : 'path not in spec');
   const flag = (/** @type {any} */ s) => (RISKY.test(s.path) && [...s.status.keys()].some((c) => c[0] === '2') ? '⚠ debug/admin path answering 2xx — check auth' : '');
+  const fw = opt.folded || [];
   sec('Undocumented: called, not in the spec', ['Method', 'Path', 'Calls', 'Why', 'Risk', 'Statuses'],
-    r.shadow.slice(0, TOP).map((s) => [s.method, code(s.path), n(s.calls), why(s), flag(s), st(s.status, 3)]));
-  if (r.ambiguous.length) sec('Possibly separate routes (hint)', ['Method', 'Path seen', 'Counted as', 'Calls'],
-    r.ambiguous.map((a) => [a.method, code(a.path), code(a.matched), n(a.calls)]),
+    r.shadow.slice(0, TOP).map((s) => [s.method, code(s.path), n(s.calls), why(s), flag(s), st(s.status, 3)]),
+    fw.length ? `Words in undocumented paths (often customer slugs or names) are shown as \`{word}\`: ${pl(fw.length, 'pattern')}, ${pl(fw.reduce((a, x) => a + (Number(x.values) || 0), 0), 'distinct path')}. Pass \`--words show\` to see them.` : '');
+  if (r.ambiguous.length) sec('Possibly separate routes (hint)', ['Method', 'Path seen', 'Counted as', 'Calls', 'Values'],
+    r.ambiguous.map((a) => [a.method, code(a.path), code(a.matched), n(a.calls), /** @type {any} */ (a).values > 1 ? n(/** @type {any} */ (a).values) : '']),
     'A word landed on a spec parameter and was counted into that operation. If your app has its own route for it (e.g. `/orders/export`), that route is undocumented; if the parameter is a slug (`/categories/books`), ignore this.');
   if (opt.duplicates) sec('Repeated non-GET requests (duplicates)', ['Method', 'Path', 'Calls', 'Repeats', 'Share', 'Note'],
     opt.duplicates.rows.slice(0, TOP).map((/** @type {any} */ d) => [txt(d.method), code(d.path), n(Number(d.calls) || 0), n(Number(d.repeats) || 0), pct(Number(d.repeats) || 0, Number(d.calls) || 1), txt(d.note || '')]), txt(opt.duplicates.note || ''));
@@ -173,13 +185,13 @@ export function toMarkdown(r, opt = {}) {
 /**
  * Short plain-text summary for the terminal (stderr): the top of each finding, at most `top` rows each.
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
- * @param {{ top?: number, color?: boolean, spikes?: any[], changes?: any, tz?: string }} [opt]
+ * @param {{ top?: number, color?: boolean, spikes?: any[], changes?: any, tz?: string, e2e?: any, excludedToday?: string|null }} [opt]
  */
 export function toTerminal(r, opt = {}) {
   const top = opt.top ?? 3;
   const c = opt.color ? { b: '\x1b[1m', r: '\x1b[31m', y: '\x1b[33m', c: '\x1b[36m', d: '\x1b[2m', x: '\x1b[0m' } : { b: '', r: '', y: '', c: '', d: '', x: '' };
   const n = (/** @type {number} */ x) => x.toLocaleString('en-US');
-  const clean = (/** @type {string} */ s) => String(s).replace(/[\u0000-\u001f\u007f]/g, ' ');
+  const clean = (/** @type {string} */ s) => String(s).replace(UNSAFE, ' ');
   const row = (/** @type {string} */ m, /** @type {string} */ p, /** @type {string} */ rest) => `  ${m.padEnd(6)} ${clean(p).padEnd(34)} ${rest}`;
   const t = r.totals;
   const L = [];
@@ -188,6 +200,12 @@ export function toTerminal(r, opt = {}) {
     L.push(`${color}${c.b}${title}${c.x}`, ...rows.slice(0, top));
     if (total > top) L.push(`${c.d}  … ${total - top} more in report.md${c.x}`);
   };
+  if (opt.excludedToday) L.push(`${c.y}${c.b}Today (${clean(opt.excludedToday)}) is not counted: partial day. Add --include-today to count it.${c.x}`);
+  const e2 = opt.e2e;
+  if (e2) {
+    const ig = e2.ignore.join('/');
+    L.push(`${c.b}E2E: ${n(e2.totals.covered)}/${n(e2.totals.operations)} covered, ${n(e2.totals.authOrMissingOnly)} only ${ig}, ${n(e2.totals.neverCalled)} never called${e2.totals.statusUnknown ? `, ${n(e2.totals.statusUnknown)} status unclear` : ''}${c.x}`);
+  }
   const ch = opt.changes;
   if (ch) {
     const pc = (/** @type {number} */ a, /** @type {number} */ b) => (b ? `${a >= b ? '+' : ''}${(((a / b) - 1) * 100).toFixed(0)}%` : 'new');

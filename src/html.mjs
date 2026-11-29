@@ -4,7 +4,10 @@
 
 const STR = {
   overview: 'Overview', e5: 'Server errors', e4: 'Client errors', shadow: 'Undocumented', notSeen: 'Not called', dep: 'Deprecated in use',
-  changes: 'What changed today', errorTexts: 'Error texts',
+  changes: 'What changed today', errorTexts: 'Error texts', e2e: 'E2E coverage',
+  e2eNote: 'Covered = at least one response other than the ignored codes. Counted over every row, today included. 5xx counts as covered (the handler ran).',
+  e2eOnly: 'Only ignored codes (not covered)', e2eNever: 'Never called', e2eUnknown: 'Status unclear', e2eCovered: 'Covered',
+  excluded: 'today not counted (partial day; --include-today counts it)', values: 'Values',
   spikes: 'Recent spikes', dup: 'Duplicates', probe: 'Front-end probe', used: 'All used', rare: 'Rare',
   window: 'Window', all: 'Whole period', days: 'days', day: 'day',
   method: 'Method', path: 'Path', calls: 'Calls', share: 'Share', statuses: 'Statuses', lastSeen: 'Last seen', perDay: 'Per day', note: 'Note',
@@ -17,7 +20,7 @@ const STR = {
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
- * @param {{ win?: ReturnType<typeof import('./windows.mjs').computeWindows> | null, spikes?: any[], toolVersion?: string, duplicates?: any, probe?: any, changes?: any, errors?: any, tz?: string }} [extra]
+ * @param {{ win?: ReturnType<typeof import('./windows.mjs').computeWindows> | null, spikes?: any[], toolVersion?: string, duplicates?: any, probe?: any, changes?: any, errors?: any, tz?: string, e2e?: any, excludedToday?: string|null }} [extra]
  */
 export function toHtml(r, extra = {}) {
   const win = extra.win || null;
@@ -27,7 +30,7 @@ export function toHtml(r, extra = {}) {
     serverErrors: x.serverErrors.map((/** @type {any} */ e) => ({ m: e.method, p: e.path })),
     clientErrors: x.clientErrors.map((/** @type {any} */ e) => ({ m: e.method, p: e.path, n: e.calls, e4: e.errors4xx })),
     shadow: x.shadow.map((/** @type {any} */ e) => ({ m: e.method, p: e.path, n: e.calls, k: e.kind, st: Object.fromEntries(e.status) })),
-    ambiguous: x.ambiguous.map((/** @type {any} */ a) => ({ m: a.method, p: a.path, to: a.matched, n: a.calls })),
+    ambiguous: x.ambiguous.map((/** @type {any} */ a) => ({ m: a.method, p: a.path, to: a.matched, n: a.calls, v: a.values || 1 })),
   });
   const data = {
     s: STR,
@@ -41,6 +44,8 @@ export function toHtml(r, extra = {}) {
     probe: extra.probe || null,
     changes: extra.changes || null,
     errors: extra.errors || null,
+    e2e: extra.e2e || null,
+    excludedToday: extra.excludedToday || '',
     tz: extra.tz || '',
   };
   const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -130,7 +135,7 @@ function lists() {
   return { w, E, e5, over: e5.filter((e) => over.has(e.m + ' ' + e.p)), notSeen: E.filter((e) => e.c === 'not_seen'), dep: E.filter((e) => e.c === 'deprecated_in_use'), rare: E.filter((e) => e.c === 'rare') };
 }
 const TABS = [
-  ['overview', () => null], ['changes', () => D.changes ? [D.changes.errorsUp.length, D.changes.errorsUp.length ? 'bad' : ''] : null], ['errorTexts', () => D.errors && Array.isArray(D.errors.endpoints) && D.errors.endpoints.length ? [D.errors.endpoints.length, 'bad'] : null], ['spikes', () => D.spikes.length ? [D.spikes.length, 'bad'] : null], ['e5', (l) => [l.over.length, l.over.length ? 'bad' : '']], ['e4', (l) => [l.w.clientErrors.length, l.w.clientErrors.length ? 'warn' : '']],
+  ['overview', () => null], ['e2e', () => D.e2e ? [D.e2e.totals.covered + '/' + D.e2e.totals.operations, D.e2e.totals.authOrMissingOnly + D.e2e.totals.neverCalled ? 'warn' : ''] : null], ['changes', () => D.changes ? [D.changes.errorsUp.length, D.changes.errorsUp.length ? 'bad' : ''] : null], ['errorTexts', () => D.errors && Array.isArray(D.errors.endpoints) && D.errors.endpoints.length ? [D.errors.endpoints.length, 'bad'] : null], ['spikes', () => D.spikes.length ? [D.spikes.length, 'bad'] : null], ['e5', (l) => [l.over.length, l.over.length ? 'bad' : '']], ['e4', (l) => [l.w.clientErrors.length, l.w.clientErrors.length ? 'warn' : '']],
   ['shadow', (l) => [l.w.shadow.length, l.w.shadow.length ? 'warn' : '']], ['notSeen', (l) => [l.notSeen.length, '']], ['dep', (l) => [l.dep.length, '']], ['rare', (l) => l.rare.length ? [l.rare.length, ''] : null],
   ['dup', () => D.duplicates ? [D.duplicates.rows.length, 'warn'] : null], ['probe', () => D.probe ? [D.probe.rows.filter((x) => x.problem).length, 'bad'] : null], ['used', (l) => [l.E.filter((e) => e.c === 'used').length, '']],
 ];
@@ -154,6 +159,13 @@ function view(l) {
       card('5xx up today', null, table([S.path, '5xx today', 'Before', 'Started', 'Calls'], c.errorsUp.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, el('b', {}, fmt(x.e5))), el('td', { class: 'n' }, fmt(Math.round(x.e5Before))), el('td', {}, x.firstErrorHour == null ? '—' : hl(x.firstErrorHour)), el('td', { class: 'n' }, chg(x.calls, x.callsBefore)))))),
       ...(c.clientErrorsUp && c.clientErrorsUp.length ? [card('4xx up today', null, table([S.path, '4xx today', 'Before'], c.clientErrorsUp.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, fmt(x.e4)), el('td', { class: 'n' }, fmt(Math.round(x.e4Before)))))))] : []),
       card('Traffic changes', null, table([S.path, 'Today', 'Before', 'Change'], [...c.callsUp.slice(0, 15), ...c.callsDown.slice(0, 15), ...c.appeared.slice(0, 10), ...c.vanished.slice(0, 10)].map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, fmt(x.calls)), el('td', { class: 'n' }, fmt(Math.round(x.callsBefore))), el('td', { class: 'n' }, x.calls === 0 ? 'gone' : chg(x.calls, x.callsBefore))))))]; }
+  if (st.tab === 'e2e' && D.e2e) { const e = D.e2e, ig = e.ignore.join('/');
+    const rows = (xs, withSt) => xs.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, fmt(x.calls)), withSt ? el('td', { class: 'small' }, stTxt(x.status)) : null));
+    return [el('div', { class: 'desc' }, S.e2eNote + ' Ignored: ' + ig + '.'),
+      card(S.e2eOnly + ' (' + ig + ')', null, table([S.path, S.calls, S.statuses], rows(e.authOrMissingOnly, true))),
+      card(S.e2eNever, null, table([S.path, S.calls], rows(e.neverCalled, false))),
+      e.statusUnknown.length ? card(S.e2eUnknown, null, table([S.path, S.calls, S.statuses], rows(e.statusUnknown, true))) : null,
+      card(S.e2eCovered, null, table([S.path, S.calls, S.statuses], rows(e.covered, true)))]; }
   if (st.tab === 'errorTexts' && D.errors && Array.isArray(D.errors.endpoints)) return [el('div', { class: 'desc' }, D.errors.note || ''), ...D.errors.endpoints.map((e) => card(e.method + ' ' + e.path + ' — ' + fmt(e.errors5xx) + ' × 5xx', null, table(['Error', 'Records', 'First seen', 'Example trace'], (e.messages || []).map((m) => el('tr', {}, el('td', { class: 'ep' }, m.text), el('td', { class: 'n' }, fmt(m.count)), el('td', { class: 'small' }, String(m.firstSeen || '').slice(0, 19).replace('T', ' ')), el('td', { class: 'ep' }, m.trace || ''))))))];
   const w = l.w, t = w.totals;
   if (st.tab === 'overview') {
@@ -173,7 +185,7 @@ function view(l) {
   if (st.tab === 'shadow') return [card(S.shadow, null, table([S.path, S.calls, S.note, S.statuses], w.shadow.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', { class: 'n' }, fmt(e.n)),
       el('td', {}, /(^|\\/)(debug|actuator|admin|internal|metrics|env|config|swagger|api-docs|heapdump|pprof|vars)(\\/|$|\\.)/i.test(e.p) && sumSt(e.st, (c) => c >= 200 && c < 300) ? el('span', { class: 'badge b-bad' }, S.risky) : el('span', { class: 'small' }, e.k === 'method_not_in_spec' ? 'path exists, method does not' : 'path not in spec')),
       el('td', { class: 'small' }, stTxt(e.st)))))),
-    w.ambiguous.length ? card(S.wordOnParam, 'A word landed on a spec parameter and was counted into that operation.', table([S.path, 'Counted as', S.calls], w.ambiguous.map((a) => el('tr', {}, epCell(a.m, a.p), el('td', { class: 'ep' }, a.to), el('td', { class: 'n' }, fmt(a.n)))))) : null];
+    w.ambiguous.length ? card(S.wordOnParam, 'A word landed on a spec parameter and was counted into that operation.', table([S.path, 'Counted as', S.calls, S.values], w.ambiguous.map((a) => el('tr', {}, epCell(a.m, a.p), el('td', { class: 'ep' }, a.to), el('td', { class: 'n' }, fmt(a.n)), el('td', { class: 'n' }, fmt(a.v)))))) : null];
   if (st.tab === 'notSeen') return card(S.notSeen, S.notVerdict, table([S.path, S.perDay, S.note], l.notSeen.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', {}, spark(e.m + ' ' + e.p, 'calls', 'var(--acc)')), el('td', { class: 'small' }, e.ph ? S.periodic : '')))));
   if (st.tab === 'rare') return card(S.rare, 'Fewer than ' + w.thresholds.rare + ' calls in this window.', table([S.path, S.calls, S.lastSeen, S.perDay], l.rare.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', { class: 'n' }, fmt(e.n)), el('td', { class: 'small' }, (e.ls || '').slice(0, 10)), el('td', {}, spark(e.m + ' ' + e.p, 'calls', 'var(--acc)'))))));
   if (st.tab === 'dep') return card(S.dep, null, table([S.path, S.calls, S.lastSeen, S.perDay], l.dep.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', { class: 'n' }, fmt(e.n)), el('td', { class: 'small' }, (e.ls || '').slice(0, 10)), el('td', {}, spark(e.m + ' ' + e.p, 'calls', 'var(--acc)'))))));
@@ -185,7 +197,7 @@ function render(focus) {
   const l = lists();
   document.getElementById('title').textContent = D.api.title + (D.api.version ? ' · v' + D.api.version : '');
   document.title = D.api.title + ' — API report';
-  document.getElementById('sub').textContent = (W().window.from || '').slice(0, 10) + ' – ' + (W().window.to || '').slice(0, 10) + ' · ' + fmt(W().totals.requests) + ' ' + S.requests.toLowerCase();
+  document.getElementById('sub').textContent = (W().window.from || '').slice(0, 10) + ' – ' + (W().window.to || '').slice(0, 10) + ' · ' + fmt(W().totals.requests) + ' ' + S.requests.toLowerCase() + (D.excludedToday ? ' · ' + D.excludedToday + ': ' + S.excluded : '');
   const seg = document.getElementById('seg'); seg.replaceChildren(...(keys.length > 1 ? keys.map((k) => el('button', { type: 'button', class: st.win === k ? 'on' : '', 'aria-pressed': String(st.win === k), 'data-k': k, onclick: () => { st.win = k; render('win'); } }, k === 'all' ? S.all : k + ' ' + (k === '1' ? S.day : S.days))) : []));
   const tabs = document.getElementById('tabs'); tabs.replaceChildren(...TABS.map(([k, f]) => { const c = f(l); if (c === null && k !== 'overview') return null; const on = st.tab === k; return el('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': String(on), 'aria-controls': 'main', tabindex: on ? '0' : '-1', class: on ? 'on' : '', onclick: () => { st.tab = k; render('tab'); } }, S[k], c ? el('span', { class: 'cnt ' + c[1] }, c[0]) : null); }).filter(Boolean));
   const main = document.getElementById('main'); main.setAttribute('aria-labelledby', 'tab-' + st.tab);

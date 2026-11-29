@@ -135,7 +135,9 @@ test('report: literal on a parameter is flagged; 5xx below threshold listed; zer
   run(dir, ['spec', 'from-routes', 'services/orders/routes.txt', '-o', 'o.json']);
   const r = run(dir, ['report', '--usage', 'u.csv', '--spec', 'o.json', '--json']);
   const j = JSON.parse(r.stdout);
-  assert.deepEqual(j.ambiguous.map((a) => a.path), ['/orders/export']);
+  assert.deepEqual(j.ambiguous.map((a) => a.path), ['/orders/{word}'], 'a word that is not in the spec is masked by default');
+  const shown = JSON.parse(run(dir, ['report', '--usage', 'u.csv', '--spec', 'o.json', '--json', '--words', 'show']).stdout);
+  assert.deepEqual(shown.ambiguous.map((a) => a.path), ['/orders/export'], '--words show prints it');
   assert.deepEqual(j.errorsBelow.map((e) => e.path), ['/orders/{id}', '/orders']);
   assert.equal(j.endpoints.find((e) => e.method === 'GET' && e.path === '/orders/{id}').calls, 1050, 'counted into the operation (a slug must not look "not called")');
   assert.equal(j.totals.shadow, 0, 'only a hint, not a CI-failing shadow');
@@ -432,8 +434,8 @@ test('dist: one place for the npx command and the pinned MCP package; version ma
   const { NPX, MCP_PKG, VERSION, ON_NPM } = await import('../src/dist.mjs');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(VERSION, pkg.version);
-  if (ON_NPM) { assert.equal(NPX, 'npx api-dead-ends'); assert.equal(MCP_PKG, `api-dead-ends@${pkg.version}`); }
-  else { assert.equal(NPX, 'npx github:talikbaku/api-dead-ends'); assert.equal(MCP_PKG, `github:talikbaku/api-dead-ends#v${pkg.version}`); }
+  if (ON_NPM) { assert.equal(NPX, `npx api-dead-ends@${pkg.version}`); assert.equal(MCP_PKG, `api-dead-ends@${pkg.version}`); }
+  else { assert.equal(NPX, `npx github:talikbaku/api-dead-ends#v${pkg.version}`); assert.equal(MCP_PKG, `github:talikbaku/api-dead-ends#v${pkg.version}`); }
   const read = (/** @type {string} */ f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   for (const f of ['README.md', 'llms.txt', 'docs/MCP.md', 'docs/SECURITY.md']) {
     assert.equal(read(f).includes(MCP_PKG), true, `${f} pins ${MCP_PKG}`);
@@ -441,6 +443,8 @@ test('dist: one place for the npx command and the pinned MCP package; version ma
     assert.deepEqual(stale, [], `${f} has no other pinned version`);
   }
   assert.equal(JSON.parse(read('.claude-plugin/plugin.json')).version, VERSION, 'plugin.json version');
+  // The marketplace installs the plugin from the release tag, not from the default branch.
+  assert.deepEqual(JSON.parse(read('.claude-plugin/marketplace.json')).plugins[0].source, { source: 'github', repo: 'talikbaku/api-dead-ends', ref: `v${VERSION}` }, 'marketplace source pinned to the tag');
   const { utcpManual } = await import('../src/utcp.mjs');
   assert.equal(utcpManual().manual_version, VERSION, 'UTCP manual_version');
   assert.match(read('README.md'), new RegExp(`\\*\\*Status:\\*\\* v${VERSION.replace(/\./g, '\\.')}\\.`), 'README status line');

@@ -1,6 +1,6 @@
 {
   "name": "api-dead-ends",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Find API endpoints that fail, are never called, or are missing from your OpenAPI spec — from logs and metrics you already have. Shadow & zombie API inventory. CLI that only reads (except an opt-in staging logging probe), MCP server, UTCP manual, Claude Code plugin.",
   "keywords": [
     "openapi",

@@ -2,6 +2,7 @@
 // Match the usage table against the spec and assign finding classes.
 
 import { matchOp, pathKnown } from './spec.mjs';
+import { maskWords, specVocabulary } from './words.mjs';
 
 /** @typedef {import('./usage.mjs').UsageRow} UsageRow */
 /** @typedef {import('./spec.mjs').Operation} Operation */
@@ -22,11 +23,47 @@ const PROBE = [
  * @property {number} [errorShare]    5xx share for a server_errors finding (default 0.01)
  * @property {number} [errorMin]      minimum 5xx count for a finding (default 10)
  * @property {boolean} [keepPreflight] do not move OPTIONS/HEAD to noise
+ * @property {'show'|'fold'|'hide'} [words] how words on a parameter are shown in `ambiguous` (default show; the CLI passes fold)
+ * @property {boolean} [twins]       merge PUT and PATCH on the same path into one "PUT|PATCH" operation (default: on for route-derived specs)
  */
 
 /**
+ * A row that is noise by its own shape (preflight, scanner path), whatever the spec says. Words in these are never folded.
+ * @param {{ method: string, path: string, status?: Map<string, number> }} r
+ */
+export function isNoiseCandidate(r) {
+  if (r.method === 'OPTIONS' || r.method === 'HEAD') return true;
+  return PROBE.some((re) => re.test(r.path));
+}
+
+/**
+ * Twins are on for specs built from route lists (Rails, Laravel, Flask emit PUT and PATCH for one handler).
+ * @param {{ generated?: boolean }} spec @param {{ twins?: boolean }} [opt]
+ */
+export function twinsOn(spec, opt = {}) {
+  return opt.twins ?? !!spec.generated;
+}
+
+/**
+ * Paths that have both PUT and PATCH in the spec.
+ * @param {{ ops: Operation[] }} spec @returns {Set<string>}
+ */
+export function twinPaths(spec) {
+  const put = new Set(spec.ops.filter((o) => o.method === 'PUT').map((o) => o.path));
+  return new Set(spec.ops.filter((o) => o.method === 'PATCH' && put.has(o.path)).map((o) => o.path));
+}
+
+/**
+ * Endpoint key ("METHOD path") of an operation; PUT and PATCH twins share "PUT|PATCH path".
+ * @param {{ method: string, path: string }} op @param {Set<string>} [twins] from twinPaths(), when twins are on
+ */
+export function opKey(op, twins) {
+  return twins && (op.method === 'PUT' || op.method === 'PATCH') && twins.has(op.path) ? `PUT|PATCH ${op.path}` : `${op.method} ${op.path}`;
+}
+
+/**
  * @param {UsageRow[]} rows
- * @param {{ ops: Operation[], title: string, version: string, base: string }} spec
+ * @param {{ ops: Operation[], title: string, version: string, base: string, generated?: boolean }} spec
  * @param {Options} [opt]
  */
 export function classify(rows, spec, opt = {}) {
@@ -83,7 +120,7 @@ export function classify(rows, spec, opt = {}) {
     }
   }
 
-  const endpoints = ops.map((x) => {
+  let endpoints = ops.map((x) => {
     const s5 = sumStatus(x.status, (c) => c >= 500);
     let cls = x.calls === 0 ? 'not_seen' : x.calls < RARE ? 'rare' : 'used';
     if (x.op.deprecated && x.calls > 0) cls = 'deprecated_in_use';
@@ -101,6 +138,32 @@ export function classify(rows, spec, opt = {}) {
       periodicHint: x.calls === 0 && /report|export|monthly|annual|yearly|close|reconcil|batch|cron|job|sync|upload|import/i.test(x.op.path),
     };
   });
+  let twinsMerged = 0;
+  if (twinsOn(spec, opt)) {
+    const tw = twinPaths(spec);
+    /** @type {Map<string, any>} */
+    const merged = new Map();
+    const out = [];
+    for (const e of endpoints) {
+      if (!((e.method === 'PUT' || e.method === 'PATCH') && tw.has(e.path))) { out.push(e); continue; }
+      const m = merged.get(e.path);
+      if (!m) { const x = { ...e, method: 'PUT|PATCH', status: new Map(e.status), twin: true }; merged.set(e.path, x); out.push(x); continue; }
+      twinsMerged++;
+      m.calls += e.calls;
+      m.errors5xx += e.errors5xx;
+      m.deprecated = m.deprecated && e.deprecated;
+      m.operationId = m.operationId || e.operationId;
+      if (e.first_seen && (!m.first_seen || e.first_seen < m.first_seen)) m.first_seen = e.first_seen;
+      if (e.last_seen > m.last_seen) m.last_seen = e.last_seen;
+      for (const [c, n] of e.status) m.status.set(c, (m.status.get(c) || 0) + n);
+    }
+    for (const m of merged.values()) {
+      m.class = m.calls === 0 ? 'not_seen' : m.calls < RARE ? 'rare' : 'used';
+      if (m.deprecated && m.calls > 0) m.class = 'deprecated_in_use';
+      m.periodicHint = m.calls === 0 && m.periodicHint;
+    }
+    endpoints = out;
+  }
 
   const serverErrors = endpoints
     .filter((e) => e.errors5xx >= ERR_MIN && e.calls > 0 && e.errors5xx / e.calls >= ERR_SHARE)
@@ -115,9 +178,24 @@ export function classify(rows, spec, opt = {}) {
     .filter(({ e, n }) => n >= ERR_MIN && e.calls > 0 && n / e.calls >= 0.1)
     .sort((a, b) => b.n / b.e.calls - a.n / a.e.calls)
     .map(({ e, n }) => ({ method: e.method, path: e.path, calls: e.calls, errors4xx: n, status: e.status }));
-  /** @type {Array<{ method: string, path: string, matched: string, calls: number }>} */
-  const ambiguous = matched.filter(([r, o]) => separate.has(`${o.method} ${r.path}`))
-    .map(([r, o]) => ({ method: o.method, path: r.path, matched: o.path, calls: r.calls }))
+  // Words seen on a parameter can be customer data (slugs, names): unless words are shown, only words from the spec's
+  // own vocabulary are printed; others become {word}, merged per operation with the number of distinct values.
+  const mode = opt.words || 'show';
+  const vocab = mode === 'show' ? null : specVocabulary(spec);
+  /** @type {Map<string, { method: string, path: string, matched: string, calls: number, values: number, seen: Set<string> }>} */
+  const amb = new Map();
+  for (const [r, o] of matched) {
+    if (!separate.has(`${o.method} ${r.path}`)) continue;
+    const path = vocab ? maskWords(r.path, vocab) : r.path;
+    const k = `${o.method} ${path} ${o.path}`;
+    const a = amb.get(k) || { method: o.method, path, matched: o.path, calls: 0, values: 0, seen: new Set() };
+    a.calls += r.calls;
+    a.seen.add(r.path);
+    a.values = a.seen.size;
+    amb.set(k, a);
+  }
+  /** @type {Array<{ method: string, path: string, matched: string, calls: number, values: number }>} */
+  const ambiguous = [...amb.values()].map(({ seen, ...a }) => a) // eslint-disable-line no-unused-vars
     .sort((a, b) => b.calls - a.calls);
 
   const days = opt.days ?? inferDays(rows);
@@ -144,6 +222,7 @@ export function classify(rows, spec, opt = {}) {
       serverErrorsBelowThreshold: errorsBelow.length,
       clientErrors: clientErrors.length,
       ambiguous: ambiguous.length,
+      twinsMerged,
     },
     thresholds: { rare: RARE, errorShare: ERR_SHARE, errorMin: ERR_MIN },
     endpoints,

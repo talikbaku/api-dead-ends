@@ -18,11 +18,20 @@ export function makeBaseline(r) {
 export function compareBaseline(r, base, opt = {}) {
   const failOn = new Set(opt.failOn ?? ['new-shadow']);
   const known = new Set(base?.shadow ?? []);
-  const newShadow = r.shadow.filter((s) => !known.has(`${s.method} ${s.path}`));
+  // A {word} segment (words folded or hidden at report time) matches any word in older baselines that kept the literal.
+  const isKnown = (/** @type {string} */ k) => known.has(k) || (k.includes('{word}') && [...known].some((b) => wordMatch(k, b)));
+  const newShadow = r.shadow.filter((s) => !isKnown(`${s.method} ${s.path}`));
   const prevDep = new Map((base?.deprecatedInUse ?? []).map((/** @type {any} */ d) => [d.key, d.calls]));
   const depGrowth = r.endpoints
     .filter((e) => e.class === 'deprecated_in_use')
     .filter((e) => e.calls > (prevDep.get(`${e.method} ${e.path}`) ?? 0));
   const fail = (failOn.has('new-shadow') && newShadow.length > 0) || (failOn.has('deprecated-growth') && depGrowth.length > 0);
   return { fail, newShadow, depGrowth };
+}
+
+/** @param {string} cur key with {word} segments @param {string} old baseline key */
+function wordMatch(cur, old) {
+  const a = cur.split('/'), b = String(old).split('/');
+  if (a.length !== b.length) return false;
+  return a.every((x, i) => x === b[i] || (x.endsWith('{word}') && x.slice(0, -6) === b[i].slice(0, x.length - 6) && /^[a-z][a-z_-]{1,40}$/i.test(b[i].slice(x.length - 6))));
 }
