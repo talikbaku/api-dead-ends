@@ -192,3 +192,29 @@ test('skill and any-AI prompt point agents at the data-only report, not report.m
   const any = readFileSync(new URL('../prompts/any-ai.md', import.meta.url), 'utf8');
   assert.match(any, /--json --data-only/);
 });
+
+test('MCP schemas are strict and every parameter is described; unknown arguments are refused', async () => {
+  const dir = repo();
+  const p = spawn(process.execPath, [BIN, 'mcp'], { cwd: dir, env: { ...process.env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } });
+  let buf = '';
+  /** @type {any[]} */
+  const out = [];
+  p.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { out.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+  const msgs = [
+    { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25' } },
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'build_query', arguments: { source: 'victorialogs', day: 7 } } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'build_query', arguments: { source: 'victorialogs', days: 7 } } },
+  ];
+  p.stdin.end(msgs.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  await new Promise((r) => p.on('close', r));
+  const by = Object.fromEntries(out.map((m) => [m.id, m]));
+  for (const t of by[1].result.tools) {
+    assert.equal(t.inputSchema.type, 'object', t.name);
+    assert.equal(t.inputSchema.additionalProperties, false, t.name);
+    for (const [k, v] of Object.entries(t.inputSchema.properties)) assert.ok(v.description, `${t.name}.${k} has a description`);
+  }
+  assert.equal(by[2].error?.code, -32602);
+  assert.match(by[2].error.message, /Unknown argument\(s\) for build_query: "day"/);
+  assert.ok(by[3].result && !by[3].error);
+});

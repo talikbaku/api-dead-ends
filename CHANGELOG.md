@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- MCP: every tool schema is strict (`additionalProperties: false`) and every parameter has a description; unknown or misspelt arguments are refused with an error instead of being ignored.
+
 ## 0.4.0 — 2026-11-29
 
 Based on a field report from a team that ran 0.3.0 on production and staging gateway logs (VictoriaLogs, Kong JSON access logs, a Rails route list as the spec).

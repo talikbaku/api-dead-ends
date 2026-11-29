@@ -131,6 +131,17 @@ const TOOLS = [
   },
 ];
 
+// Shared parameters get one description everywhere, and every schema is strict: an unknown or misspelt
+// argument (e.g. `day` for `days`) is an error instead of a silent default.
+const SHARED_DESC = {
+  source: 'Traffic source id (see detect_project / setup_plan for the ones that fit this repo)',
+  days: 'Analysis window in whole days, e.g. 30 (default: the source\'s usual window)',
+};
+for (const t of TOOLS) {
+  t.inputSchema.additionalProperties = false;
+  for (const [k, v] of Object.entries(t.inputSchema.properties || {})) if (!v.description && SHARED_DESC[k]) v.description = SHARED_DESC[k];
+}
+
 /**
  * Every path an agent passes must stay inside the working directory, after resolving symlinks.
  * Prompt injection in tool results could otherwise make an agent read ~/.ssh or write anywhere.
@@ -358,7 +369,10 @@ export function serve(io = {}) {
         case 'tools/list':
           return reply({ resultType: 'complete', tools: TOOLS });
         case 'tools/call': {
-          if (!TOOLS.find((t) => t.name === params.name)) return error(-32602, `Unknown tool: ${params.name}`);
+          const tool = TOOLS.find((t) => t.name === params.name);
+          if (!tool) return error(-32602, `Unknown tool: ${params.name}`);
+          const extra = Object.keys(params.arguments || {}).filter((k) => !Object.hasOwn(tool.inputSchema.properties || {}, k));
+          if (extra.length) return error(-32602, `Unknown argument(s) for ${tool.name}: ${extra.map((k) => JSON.stringify(k.slice(0, 40))).join(', ')}`);
           try {
             let data = await callTool(params.name, params.arguments || {});
             if (data && data[WRAP]) data = envelope(data[WRAP], data.data);
