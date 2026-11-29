@@ -444,7 +444,11 @@ test('dist: one place for the npx command and the pinned MCP package; version ma
   }
   assert.equal(JSON.parse(read('.claude-plugin/plugin.json')).version, VERSION, 'plugin.json version');
   // The marketplace installs the plugin from the release tag, not from the default branch.
-  assert.deepEqual(JSON.parse(read('.claude-plugin/marketplace.json')).plugins[0].source, { source: 'github', repo: 'talikbaku/api-dead-ends', ref: `v${VERSION}` }, 'marketplace source pinned to the tag');
+  // After tagging, a follow-up commit may add the tag's commit sha (a commit cannot hold its own sha).
+  const src = JSON.parse(read('.claude-plugin/marketplace.json')).plugins[0].source;
+  const { sha, ...rest } = src;
+  assert.deepEqual(rest, { source: 'github', repo: 'talikbaku/api-dead-ends', ref: `v${VERSION}` }, 'marketplace source pinned to the tag');
+  if (sha !== undefined) assert.match(sha, /^[0-9a-f]{40}$/, 'sha is a full lowercase commit id');
   const { utcpManual } = await import('../src/utcp.mjs');
   assert.equal(utcpManual().manual_version, VERSION, 'UTCP manual_version');
   assert.match(read('README.md'), new RegExp(`\\*\\*Status:\\*\\* v${VERSION.replace(/\./g, '\\.')}\\.`), 'README status line');
