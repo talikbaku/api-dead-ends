@@ -1,6 +1,6 @@
 # Security
 
-Back to [README](../README.md). Report a vulnerability privately via GitHub → Security → "Report a vulnerability" on this repository; please do not open a public issue.
+Back to [README](../README.md). Report a vulnerability privately via GitHub → Security → "Report a vulnerability" on this repository, or e-mail security@talik.dev; please do not open a public issue.
 
 ## Threat model
 

@@ -37,7 +37,7 @@
     "url": "https://github.com/talikbaku/api-dead-ends/issues"
   },
   "license": "MIT",
-  "author": "Talat Gurbanbayov (https://github.com/talikbaku)",
+  "author": "Talat Gurbanbayov <done@talik.dev> (https://github.com/talikbaku)",
   "type": "module",
   "bin": {
     "api-dead-ends": "bin/api-dead-ends.mjs"

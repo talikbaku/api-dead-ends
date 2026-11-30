@@ -269,8 +269,9 @@ test('mcp: no directories are created through a symlink; batches and null params
 test('windows: per-day usage gives 30/7/3/1-day windows and finds a recent spike hidden by the average', () => {
   const dir = makeRepo();
   const lines = ['method,path,calls,status,day'];
+  // Days end yesterday (UTC): the report leaves today out, so fixed dates break once the clock reaches them.
   for (let d = 1; d <= 30; d++) {
-    const day = `2026-11-${String(d).padStart(2, '0')}`;
+    const day = new Date(Date.now() - (31 - d) * 86400000).toISOString().slice(0, 10);
     lines.push(`GET,/api/products,1000,200:1000,${day}`);
     lines.push(`GET,/api/cart,1000,${d >= 29 ? '200:900|500:100' : '200:1000'},${day}`);
   }
