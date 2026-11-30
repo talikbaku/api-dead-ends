@@ -10,6 +10,8 @@
 
 **Find API endpoints that fail, are never called, or are missing from your OpenAPI spec — using the logs and metrics you already have.** CLI, MCP server, UTCP manual and Claude Code plugin.
 
+**Website:** [talik.dev/api-dead-ends](https://talik.dev/api-dead-ends/)
+
 OpenAPI vs real traffic: compares your spec (or your framework's route list) with request counts from your logs, APM or metrics, and finds unused API endpoints, endpoints not called in production, shadow APIs and zombie APIs — an API inventory from facts. Local, never changes your code, zero dependencies, any language.
 
 **Install** (Node.js 20+, no dependencies):
@@ -300,11 +302,11 @@ All data in `examples/` is synthetic.
 
 ## Family
 
-Tools for QA from real traffic, each standalone:
+Tools for QA from real traffic, each standalone. All of them on [talik.dev](https://talik.dev/):
 
-- [curl2k6](https://github.com/talikbaku/curl2k6) — one curl → a k6 performance regression check
+- [curl2k6](https://github.com/talikbaku/curl2k6) — a curl, HAR file, Postman collection or OpenAPI spec → a k6 load test and a regression check
 - [logs2k6](https://github.com/talikbaku/logs2k6) — a day of production traffic → a k6 load test with the real endpoint mix and peak rate ([npm](https://www.npmjs.com/package/logs2k6))
-- **api-dead-ends** — the same traffic vs your OpenAPI spec: endpoints that fail or spike, are never called, undocumented (shadow) or deprecated but still used ([npm](https://www.npmjs.com/package/api-dead-ends))
+- **api-dead-ends** — the same traffic vs your OpenAPI spec: endpoints that fail or spike, are never called, undocumented (shadow) or deprecated but still used ([site](https://talik.dev/api-dead-ends/) · [npm](https://www.npmjs.com/package/api-dead-ends))
 
 ## More
 

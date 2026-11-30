@@ -2,6 +2,8 @@
 
 > Local CLI (never changes code) + MCP server + Claude Code plugin. Compares an OpenAPI spec (or a framework route list) with real API traffic aggregated from logs/APM/metrics, and lists: endpoints with server errors (5xx share), client errors (4xx), undocumented (shadow) endpoints, endpoints not called in the window (with confidence), deprecated endpoints still called. Numbers are computed by code, not by an LLM. "Not called" is a hint, never proof that an endpoint is dead.
 
+Website: https://talik.dev/api-dead-ends/ · Repo: https://github.com/talikbaku/api-dead-ends
+
 ## Install
 - CLI: `npx api-dead-ends init` (Node.js >= 20, 22+ recommended, zero dependencies)
 - Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` then `/plugin install api-dead-ends@api-dead-ends-marketplace`
