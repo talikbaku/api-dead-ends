@@ -14,6 +14,7 @@ import { parseRoutes, routesToOpenApi } from './routes.mjs';
 import { loadSpec, literalSegments } from './spec.mjs';
 import { parseSpecText } from './yaml.mjs';
 import { isIdSegment } from './template.mjs';
+import { stripUnsafe } from './textsafe.mjs';
 import { parseUsage, addRow } from './usage.mjs';
 import { classify } from './classify.mjs';
 import { computeWindows } from './windows.mjs';
@@ -56,6 +57,7 @@ const ADAPTERS = {
 };
 
 const str = (d) => ({ type: 'string', description: d });
+const DAYS = { type: 'integer', minimum: 1, maximum: 3650 };
 const TOOLS = [
   {
     name: 'init',
@@ -63,7 +65,7 @@ const TOOLS = [
     description: 'Non-interactive `init`: writes api-dead-ends.config.json and .api-dead-ends/NEXT-STEPS.md for the chosen source. Never overwrites existing files and never changes code. Ask the human which source to use first.',
     inputSchema: { type: 'object', required: ['source'], properties: {
       source: { type: 'string', enum: SOURCES.map((s) => s.id) }, services: str('Comma-separated service names or dirs (default: all)'),
-      days: { type: 'number' }, index: str('Elasticsearch index pattern'),
+      days: DAYS, index: str('Elasticsearch index pattern'),
       access: { type: 'string', enum: ['paste', 'api-key', 'kibana'], description: 'Elasticsearch: paste a query (default), read-only API key, or Kibana browser login' },
       url: str('Elasticsearch URL (api-key) or Kibana Discover URL (kibana)'),
     } },
@@ -76,7 +78,7 @@ const TOOLS = [
     inputSchema: { type: 'object', required: ['out'], properties: {
       out: str('Folder under .api-dead-ends/, e.g. .api-dead-ends/orders/report'),
       spec: str('OpenAPI/Swagger path (JSON or YAML)'), routes: str('Or a framework route list'), usage: str('Usage table path'),
-      response: str('Or a saved source response'), source: { type: 'string', enum: Object.keys(ADAPTERS) }, days: { type: 'number' },
+      response: str('Or a saved source response'), source: { type: 'string', enum: Object.keys(ADAPTERS) }, days: DAYS,
       words: WORDS, twins: TWINS, includeToday: { type: 'boolean', description: "Count today's partial day (default: left out when the data spans several days)" },
     } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -93,7 +95,7 @@ const TOOLS = [
     title: 'Plan the setup',
     description: 'Concrete commands per service for a traffic source (same as `init --yes --dry-run`). Writes nothing.',
     inputSchema: { type: 'object', properties: {
-      path: str('Repository root'), source: { type: 'string', enum: SOURCES.map((s) => s.id) }, days: { type: 'number' },
+      path: str('Repository root'), source: { type: 'string', enum: SOURCES.map((s) => s.id) }, days: DAYS,
       services: str('Comma-separated service names or dirs (default: all)'), index: str('Elasticsearch index pattern'),
     } },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -103,7 +105,7 @@ const TOOLS = [
     title: 'Print a source query',
     description: 'Text of the aggregation query to run in the observability tool (the human runs it). Does not contact any system.',
     inputSchema: { type: 'object', required: ['source'], properties: {
-      source: { type: 'string', enum: Object.keys(ADAPTERS) }, service: str('Service name in the source'), days: { type: 'number' },
+      source: { type: 'string', enum: Object.keys(ADAPTERS) }, service: str('Service name in the source'), days: DAYS,
       index: str('Elasticsearch index'), preset: str('Prometheus preset'), metric: str('Datadog APM metric'),
     } },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -122,7 +124,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {
       spec: str('OpenAPI/Swagger path (JSON or YAML)'), routes: str('Alternatively: a framework route list (routes.txt/json)'), usage: str('Usage table path (method,path,calls,…)'),
       response: str('Alternatively: a saved source response to convert first'), source: { type: 'string', enum: Object.keys(ADAPTERS) },
-      days: { type: 'number' }, top: { type: 'number', description: 'Max items per list (default 20)' },
+      days: DAYS, top: { type: 'integer', minimum: 1, maximum: 1000, description: 'Max items per list (default 20)' },
       words: WORDS, twins: TWINS, includeToday: { type: 'boolean', description: "Count today's partial day (default: left out when the data spans several days, same as write_report)" },
       e2e: { type: 'boolean', description: 'Add E2E coverage: covered (a response other than e2eIgnore), only 401/403/404, never called, status unknown. Counts today.' },
       e2eIgnore: { type: 'array', items: { type: 'integer', minimum: 100, maximum: 599 }, description: 'Status codes that do not count as coverage (default [401, 403, 404])' },
@@ -197,6 +199,31 @@ async function loadInputs(cwd, a) {
 }
 
 /** @param {string} name @param {any} a */
+/** Checks given arguments against the tool schema (type, enum, integer range, array items, required). Returns a message or null. */
+function checkArgs(schema, args) {
+  for (const k of schema.required || []) if (args[k] == null) return `${k} is required`;
+  for (const [k, v] of Object.entries(args)) {
+    if (v == null) continue;
+    const msg = checkValue(schema.properties[k], v);
+    if (msg) return `${k} ${msg}`;
+  }
+  return null;
+}
+/** @param {any} s @param {any} v */
+function checkValue(s, v) {
+  if (s.type === 'string' && typeof v !== 'string') return 'must be a string';
+  if (s.type === 'boolean' && typeof v !== 'boolean') return 'must be true or false';
+  if (s.type === 'number' && (typeof v !== 'number' || !Number.isFinite(v))) return 'must be a number';
+  if (s.type === 'integer' && !Number.isInteger(v)) return 'must be a whole number';
+  if (s.type === 'array') {
+    if (!Array.isArray(v)) return 'must be an array';
+    for (const x of v) { const m = checkValue(s.items || {}, x); if (m) return `items ${m}`; }
+  }
+  if (s.enum && !s.enum.includes(v)) return `must be one of ${s.enum.join(', ')}`;
+  if (typeof v === 'number' && ((s.minimum != null && v < s.minimum) || (s.maximum != null && v > s.maximum))) return `must be from ${s.minimum} to ${s.maximum}`;
+  return null;
+}
+
 async function callTool(name, a = {}) {
   const cwd = process.cwd();
   if (name === 'detect_project') {
@@ -371,10 +398,14 @@ export function serve(io = {}) {
         case 'tools/call': {
           const tool = TOOLS.find((t) => t.name === params.name);
           if (!tool) return error(-32602, `Unknown tool: ${params.name}`);
-          const extra = Object.keys(params.arguments || {}).filter((k) => !Object.hasOwn(tool.inputSchema.properties || {}, k));
-          if (extra.length) return error(-32602, `Unknown argument(s) for ${tool.name}: ${extra.map((k) => JSON.stringify(k.slice(0, 40))).join(', ')}`);
+          const args = params.arguments ?? {};
+          if (typeof args !== 'object' || Array.isArray(args)) return error(-32602, `Arguments for ${tool.name} must be an object`);
+          const extra = Object.keys(args).filter((k) => !Object.hasOwn(tool.inputSchema.properties || {}, k));
+          if (extra.length) return error(-32602, `Unknown argument(s) for ${tool.name}: ${extra.map((k) => JSON.stringify(stripUnsafe(k, 40))).join(', ')}`);
+          const bad = checkArgs(tool.inputSchema, args);
+          if (bad) return error(-32602, `Invalid argument for ${tool.name}: ${bad}`);
           try {
-            let data = await callTool(params.name, params.arguments || {});
+            let data = await callTool(params.name, args);
             if (data && data[WRAP]) data = envelope(data[WRAP], data.data);
             return reply({ resultType: 'complete', content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], structuredContent: data, isError: false });
           } catch (e) {

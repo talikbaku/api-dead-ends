@@ -3,7 +3,7 @@
 Paste this into ChatGPT, Claude, Cursor or Copilot Chat **together with the agent report** (not raw logs, not `report.md`):
 
 ```
-npx api-dead-ends@0.4.0 report --usage usage.csv --spec openapi.json --json --data-only > report.agent.json
+npx api-dead-ends@0.4.1 report --usage usage.csv --spec openapi.json --json --data-only > report.agent.json
 ```
 
 It has paths percent-encoded, words in undocumented paths hidden as `{word}` with `--words hide`, and no error texts.

@@ -23,7 +23,7 @@ async function mcp(cwd, calls) {
     ...calls.map(([name, args], i) => ({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name, arguments: args } }))];
   p.stdin.end(msgs.map((m) => JSON.stringify(m)).join('\n') + '\n');
   await new Promise((r) => p.on('close', r));
-  return Object.fromEntries(out.map((m) => [m.id, m.result]));
+  return Object.fromEntries(out.map((m) => [m.id, m.result ?? { protocolError: m.error }]));
 }
 
 const SPEC = {
@@ -121,7 +121,7 @@ test('mcp analyze_usage: envelope in structuredContent and text; escaped paths; 
   assert.equal(w.untrusted, true);
   assert.equal(w.data.totals.requests, a.data.totals.requests, 'analyze_usage and write_report count the same window');
   assert.equal(w.data.excludedToday, today);
-  assert.equal(r[4].isError, true, 'unknown words mode is refused');
+  assert.equal(r[4].protocolError?.code, -32602, 'unknown words mode is refused before the tool runs');
 });
 
 test('mcp analyze_usage: e2e buckets; words hidden by default [needs chunk B: foldWords, e2eCoverage]', async () => {
@@ -217,4 +217,43 @@ test('MCP schemas are strict and every parameter is described; unknown arguments
   assert.equal(by[2].error?.code, -32602);
   assert.match(by[2].error.message, /Unknown argument\(s\) for build_query: "day"/);
   assert.ok(by[3].result && !by[3].error);
+});
+
+test('0.4.1 MCP: argument types are checked; days never reaches a printed command as text', async () => {
+  const dir = repo();
+  const hostile = ['1 )) $(id) (( 1', '30; id', "30'; id; echo '"];
+  const sources = ['elasticsearch', 'opensearch', 'datadog', 'datadog-apm', 'prometheus', 'loki', 'victorialogs', 'appinsights', 'azure-apim',
+    'cloudwatch', 'athena', 'bigquery', 'newrelic', 'dynatrace', 'splunk', 'csv', 'accesslog'];
+  const calls = [];
+  for (const source of sources) for (const days of hostile) calls.push(['build_query', { source, days }]);
+  for (const days of hostile) calls.push(['setup_plan', { days }]);
+  calls.push(['build_query', { source: 'victorialogs', days: 30 }]);
+  calls.push(['build_query', { source: 'victorialogs', days: 2.5 }]);
+  calls.push(['build_query', { source: 'victorialogs', days: 0 }]);
+  calls.push(['analyze_usage', { usage: 'usage.csv', spec: 'openapi.json', top: '5' }]);
+  calls.push(['analyze_usage', { usage: 'usage.csv', spec: 'openapi.json', e2eIgnore: ['401'] }]);
+  calls.push(['build_query', {}]);
+  const r = await mcp(dir, calls);
+  const n = calls.length;
+  for (let i = 1; i <= n - 6; i++) {
+    assert.equal(r[i].protocolError?.code, -32602, `call ${i} (${JSON.stringify(calls[i - 1][1])}) refused`);
+    assert.match(r[i].protocolError.message, /days must be a whole number/);
+  }
+  assert.equal(r[n - 5].isError, false, 'days: 30 still works');
+  assert.match(r[n - 5].structuredContent.query ? JSON.stringify(r[n - 5].structuredContent.query) : '', /30/);
+  for (const i of [n - 4, n - 3, n - 2, n - 1, n]) assert.equal(r[i].protocolError?.code, -32602, `call ${i} refused`);
+  assert.match(r[n].protocolError.message, /source is required/);
+});
+
+test('0.4.1 MCP: non-object arguments are refused; echoed key names lose invisible characters', async () => {
+  const dir = repo();
+  const r = await mcp(dir, [
+    ['build_query', 5], ['build_query', 'x'], ['build_query', [1]],
+    ['build_query', { source: 'victorialogs', ['\u202eevil\u{E0041}']: 1 }],
+  ]);
+  for (const i of [1, 2, 3]) assert.equal(r[i].protocolError?.code, -32602, `call ${i}`);
+  assert.match(r[1].protocolError.message, /must be an object/);
+  const m = r[4].protocolError.message;
+  assert.match(m, /Unknown argument/);
+  assert.doesNotMatch(m, /[\u202e\u{E0041}]/u);
 });

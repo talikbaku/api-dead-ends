@@ -10,7 +10,7 @@ The numbers never depend on AI. If you want an assistant to help read results an
 - **MCP** (Claude Code, Cursor, VS Code, Windsurf, Claude Desktop): `api-dead-ends mcp` is a stdio server. Read tools: `detect_project`, `setup_plan`, `build_query`, `spec_from_routes`, `analyze_usage`. Write tools: `init` (config + next steps, never overwrites) and `write_report` (report files under `.api-dead-ends/`).
 
   ```json
-  { "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.0", "mcp"] } } }
+  { "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.1", "mcp"] } } }
   ```
 
   Always pin the version. From a local checkout: `"command": "node", "args": ["/path/to/api-dead-ends/bin/api-dead-ends.mjs", "mcp"]`. The server is called `ade` everywhere (same as in the Claude Code plugin), so tool names match. `spec_from_routes` can write the spec to a file (`out`), and `analyze_usage` also accepts a route list directly (`routes`).
@@ -24,7 +24,7 @@ The numbers never depend on AI. If you want an assistant to help read results an
 
   ```json
   { "manual_call_templates": [{ "name": "api_dead_ends", "call_template_type": "cli",
-      "commands": [{ "command": "npx -y api-dead-ends@0.4.0 utcp" }] }] }
+      "commands": [{ "command": "npx -y api-dead-ends@0.4.1 utcp" }] }] }
   ```
 
   Tools: `detect_project`, `setup_plan`, `build_query`, `spec_from_routes`, `analyze_usage` (same as MCP). Requires **utcp-cli 1.1.3 or newer**: it passes each argument as a quoted environment variable (bash and PowerShell). Older versions pasted arguments into the shell command line (GHSA-33p6-5jxp-p3x4); do not use them. Tested with the UTCP Python client (utcp 1.2.0, utcp-cli 1.1.5): discovery and calls work.
@@ -72,7 +72,7 @@ All paths must stay inside the server's working directory (symlinks resolved). C
 
 ## MCP Registry
 
-**Status: published** as `io.github.talikbaku/api-dead-ends` (0.4.0). `server.json` at the repo root is the entry for the official [MCP Registry](https://registry.modelcontextprotocol.io) (schema `2025-12-11`). The registry stores only metadata; it checks that `name` in `server.json` equals `mcpName` in the npm package's `package.json`, so the npm release must be published first. `server.json` itself does not need to be in the npm package.
+**Status: published** as `io.github.talikbaku/api-dead-ends` (0.4.1). `server.json` at the repo root is the entry for the official [MCP Registry](https://registry.modelcontextprotocol.io) (schema `2025-12-11`). The registry stores only metadata; it checks that `name` in `server.json` equals `mcpName` in the npm package's `package.json`, so the npm release must be published first. `server.json` itself does not need to be in the npm package.
 
 On each release, `version` and `packages[0].version` in `server.json` must equal the `package.json` version (a test checks this). To publish, the owner runs, after the npm release of the same version:
 

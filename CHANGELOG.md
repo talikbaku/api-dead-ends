@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 — 2026-11-30
 
 - MCP: every tool schema is strict (`additionalProperties: false`) and every parameter has a description; unknown or misspelt arguments are refused with an error instead of being ignored.
+- **Security, MCP:** every argument is checked against its schema (type, enum, range, required) before a tool runs. `days` must be a whole number from 1 to 3650: before, text in `days` from a prompt-injected agent could land inside the shell commands that `build_query` and `setup_plan` print (since 0.3.0; CLI and UTCP were not affected). Non-object `arguments` are refused; echoed key names are cleaned of invisible characters.
+- Website: https://talik.dev/api-dead-ends/ (`homepage` in package.json, README, llms.txt).
+- `funding` in package.json and `.github/FUNDING.yml`: a one-time support link (`npm fund api-dead-ends`).
 
 ## 0.4.0 — 2026-11-29
 

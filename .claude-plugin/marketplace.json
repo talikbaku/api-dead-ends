@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "api-dead-ends",
-      "source": { "source": "github", "repo": "talikbaku/api-dead-ends", "ref": "v0.4.0", "sha": "38809e1ac4a877b27decb4c4342edb4d13cd77d1" },
+      "source": { "source": "github", "repo": "talikbaku/api-dead-ends", "ref": "v0.4.1" },
       "description": "Broken, unused and undocumented API endpoints from real traffic"
     }
   ]

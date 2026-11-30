@@ -139,7 +139,7 @@ export function buildSteps(c) {
     }
     const specFlag = ` --spec ${q(spec)}`;
     const t = c.source.type;
-    const days = ` --days ${c.days}`;
+    const days = ` --days ${Number.isInteger(c.days) && c.days >= 1 && c.days <= 3650 ? c.days : 30}`; // never text from a caller
     const svc = ` --service ${q(s.logName)}`;
     if (t === 'elasticsearch') {
       if (c.source.access === 'kibana') {
