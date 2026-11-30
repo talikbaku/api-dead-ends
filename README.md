@@ -298,10 +298,18 @@ All data in `examples/` is synthetic.
 - **Coverage.** Traffic that bypasses the logged layer, or endpoints that don't log, are invisible.
 - **Verified sources.** Elasticsearch/Kibana and VictoriaLogs (Kong JSON access logs) are verified on real production data; the other adapters are built from vendor docs — please report parsing problems.
 
+## Family
+
+Tools for QA from real traffic, each standalone:
+
+- [curl2k6](https://github.com/talikbaku/curl2k6) — one curl → a k6 performance regression check
+- [logs2k6](https://github.com/talikbaku/logs2k6) — a day of production traffic → a k6 load test with the real endpoint mix and peak rate ([npm](https://www.npmjs.com/package/logs2k6))
+- **api-dead-ends** — the same traffic vs your OpenAPI spec: endpoints that fail or spike, are never called, undocumented (shadow) or deprecated but still used ([npm](https://www.npmjs.com/package/api-dead-ends))
+
 ## More
 
 **Status:** v0.4.0. [docs/MORE.md](docs/MORE.md) — all flags, thresholds, path templating, framework route lists, no-logs options, FAQ · [docs/SOURCES.md](docs/SOURCES.md) — every source · [docs/MCP.md](docs/MCP.md) · [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md)
 
 **Try it on your traffic and tell me what broke** — [open an issue](https://github.com/talikbaku/api-dead-ends/issues). Useful? ⭐ Star the repo.
 
-[MIT](LICENSE) © 2026 Talat Gurbanbayov · also by the author: [logs2k6](https://github.com/talikbaku/logs2k6) — a k6 load test from the same usage table · [curl2k6](https://github.com/talikbaku/curl2k6) — k6 performance regression checks from a curl
+[MIT](LICENSE) © 2026 Talat Gurbanbayov
