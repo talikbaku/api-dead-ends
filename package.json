@@ -29,10 +29,16 @@
     "cli"
   ],
   "homepage": "https://talik.dev/api-dead-ends/",
-  "funding": {
-    "type": "individual",
-    "url": "https://buy.stripe.com/bJe8wOeShbw8aR0dAIdby00"
-  },
+  "funding": [
+    {
+      "type": "github",
+      "url": "https://github.com/sponsors/talikbaku"
+    },
+    {
+      "type": "individual",
+      "url": "https://buy.stripe.com/bJe8wOeShbw8aR0dAIdby00"
+    }
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/talikbaku/api-dead-ends.git"

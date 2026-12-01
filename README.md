@@ -7,6 +7,7 @@
 [![UTCP](https://img.shields.io/badge/UTCP-manual-2E7D32)](#ai-agents-mcp-utcp)
 ![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+[![Sponsor](https://img.shields.io/badge/sponsor-%E2%99%A5-db61a2)](https://github.com/sponsors/talikbaku)
 
 **Find API endpoints that fail, are never called, or are missing from your OpenAPI spec — using the logs and metrics you already have.** CLI, MCP server, UTCP manual and Claude Code plugin.
 
@@ -132,6 +133,8 @@ npx api-dead-ends report --usage usage.csv --spec openapi.json --e2e --out repor
 ```
 
 An operation counts as covered only when at least one response was not 401, 403 or 404 (`--e2e-ignore` changes the list), so denial tests and wrong URLs do not hide gaps. Today's rows are counted. The report lists covered operations, operations reached only with 401/403/404, and operations never called.
+
+**♥ Useful? [Sponsor it on GitHub](https://github.com/sponsors/talikbaku)**: monthly or one-time, it pays for fixes and new sources.
 
 ## Example report
 
