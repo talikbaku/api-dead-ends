@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-17
+
+- **Datadog APM per hour:** `query datadog-apm --hourly` prints the trace-metric query with 1-hour buckets (`rollup(sum, 3600)`, whole hours, at most 62 days because Datadog returns up to 1,500 points per series; default 14 days), and `convert datadog-apm … --hourly` writes one row per endpoint, hour and status (`method,path,calls,first_seen,last_seen,status,day,hour`). This is the hourly table [logs2k6](https://github.com/talikbaku/logs2k6) needs for the peak-hour rate, and it enables "What changed today". `convert --hourly` refuses responses with longer buckets instead of putting a day's calls into one hour. `--metric` hints name `trace.http.server.request.hits`. Built from Datadog docs, not yet verified on a real account.
+- **Datadog APM route names:** `resource_name` parameters keep their name in OpenAPI form: `GET /api/v1/categories/:slug` → `/api/v1/categories/{slug}`, `{order_id}` stays `{order_id}` (was `{id}`). Datadog-normalised `_id_`, and an ID name at the end of a resource (`_id`, `_order_id`, `_uuid`: tag normalisation drops the trailing `_`), become `{id}`; other forms such as `{id:\d+}` or `{*path}` also become `{id}`. A trailing `_search`, `_bulk` or `_internal` stays a literal segment, and with `--spec` no literal segment of the spec is ever folded, so a real route is not reported as "not called".
+- **CI baselines keep working:** `report --baseline` treats parameter names as equal, so a shadow endpoint now keyed `GET /api/v1/categories/{slug}` matches a baseline written before with `{id}`. No need to regenerate the baseline after upgrading.
+- `query --days` takes only a whole number of days from 1 to 3650 (before, `--days abc` or `--days -5` printed a broken or future `from=` in the shell command).
+- Security: `--words hide` (the default for MCP and UTCP) turns a parameter name that is not in the spec into `{id}`, so a Datadog `resource_name` cannot carry text into agent output.
+- Security: the Node.js check asks for the December 2026 security releases (22.24.0 / 24.24.0 / 26.15.0).
+
 ## 0.4.1 — 2026-11-30
 
 - MCP: every tool schema is strict (`additionalProperties: false`) and every parameter has a description; unknown or misspelt arguments are refused with an error instead of being ignored.

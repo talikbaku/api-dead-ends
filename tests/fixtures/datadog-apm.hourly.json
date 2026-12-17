@@ -1,0 +1,103 @@
+{
+  "status": "ok",
+  "res_type": "time_series",
+  "from_date": 1793577600000,
+  "to_date": 1793664000000,
+  "query": "sum:trace.http.server.request.hits{service:orders-api} by {resource_name,http.status_code}.as_count().rollup(sum, 3600)",
+  "series": [
+    {
+      "metric": "trace.http.server.request.hits",
+      "scope": "http.status_code:200,resource_name:get_/api/v1/orders/:order_id,service:orders-api",
+      "tag_set": [],
+      "interval": 3600000,
+      "length": 3,
+      "pointlist": [
+        [
+          1793610000000,
+          40
+        ],
+        [
+          1793613600000,
+          125
+        ],
+        [
+          1793617200000,
+          null
+        ]
+      ]
+    },
+    {
+      "metric": "trace.http.server.request.hits",
+      "scope": "http.status_code:500,resource_name:get_/api/v1/orders/:order_id,service:orders-api",
+      "tag_set": [],
+      "interval": 3600000,
+      "length": 1,
+      "pointlist": [
+        [
+          1793613600000,
+          3
+        ]
+      ]
+    },
+    {
+      "metric": "trace.http.server.request.hits",
+      "scope": "http.status_code:201,resource_name:post_/api/v1/orders,service:orders-api",
+      "tag_set": [],
+      "interval": 3600000,
+      "length": 2,
+      "pointlist": [
+        [
+          1793613600000,
+          12
+        ],
+        [
+          1793660400000,
+          2
+        ]
+      ]
+    },
+    {
+      "metric": "trace.http.server.request.hits",
+      "scope": "http.status_code:200,resource_name:get_/api/v1/customers/_id_/orders,service:orders-api",
+      "tag_set": [],
+      "interval": 3600000,
+      "length": 1,
+      "pointlist": [
+        [
+          1793610000000,
+          7
+        ]
+      ]
+    },
+    {
+      "metric": "trace.http.server.request.hits",
+      "scope": "http.status_code:200,resource_name:get_/api/v1/orders/_id,service:orders-api",
+      "tag_set": [],
+      "interval": 3600000,
+      "length": 1,
+      "pointlist": [
+        [
+          1793617200000,
+          4
+        ]
+      ]
+    },
+    {
+      "metric": "trace.http.server.request.hits",
+      "scope": "http.status_code:200,resource_name:get_/api/v1/legacy/export,service:orders-api",
+      "tag_set": [],
+      "interval": 3600000,
+      "length": 2,
+      "pointlist": [
+        [
+          1793610000000,
+          0
+        ],
+        [
+          1793613600000,
+          0
+        ]
+      ]
+    }
+  ]
+}

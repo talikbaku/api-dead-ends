@@ -594,10 +594,11 @@ test('logging-probe send: uses node:http, never decompresses a Brotli body; Node
   } finally { hang.closeAllConnections(); await new Promise((r) => hang.close(r)); }
   for (const v of ['20.19.0', '23.1.0', '25.2.0']) assert.equal(nodeSecurityStatus(v), 'eol', v);
   for (const v of ['22.23.4', '22.11.0', '24.22.2', '24.22.1', '26.0.0', '26.12.1', '26.13.0']) assert.equal(nodeSecurityStatus(v), 'old', v);
-  for (const v of ['22.23.5', '22.24.0', '24.22.3', '24.23.0', '26.13.1', '26.14.0', '27.0.0']) assert.equal(nodeSecurityStatus(v), '', v);
-  assert.match(nodeSecurityNote('20.18.0'), /end-of-life.*22\.23\.5 \/ 24\.22\.3 \/ 26\.13\.1/);
+  for (const v of ['22.24.0', '22.25.0', '24.24.0', '24.25.0', '26.15.0', '26.16.0', '27.0.0']) assert.equal(nodeSecurityStatus(v), '', v);
+  for (const v of ['22.23.5', '24.22.3', '24.23.0', '26.13.1', '26.14.0']) assert.equal(nodeSecurityStatus(v), 'old', v);
+  assert.match(nodeSecurityNote('20.18.0'), /end-of-life.*22\.24\.0 \/ 24\.24\.0 \/ 26\.15\.0/);
   assert.match(nodeSecurityNote('24.22.1'), /misses Node\.js security fixes/);
-  assert.equal(nodeSecurityNote('24.22.3'), '');
+  assert.equal(nodeSecurityNote('24.24.0'), '');
 });
 
 test('check-logging (the mirror name) is not a command: points to logging-probe', async () => {

@@ -14,20 +14,27 @@ import { isNoiseCandidate } from './classify.mjs';
 export const WORD = /^[a-z][a-z_-]{1,40}$/i;
 export const WORD_MODES = ['show', 'fold', 'hide'];
 
+/** A named path parameter as Datadog APM and route lists give it (`{slug}`); `{id}` and `{word}` are ours. */
+const PARAM = /^\{\w+\}$/;
+/** Whether a `{name}` segment must become `{id}` when words are hidden: its name is not a parameter of the spec. */
+const foreignParam = (/** @type {string} */ seg, /** @type {Set<string>} */ vocab) =>
+  PARAM.test(seg) && seg !== '{id}' && seg !== '{word}' && !vocab.has(seg.toLowerCase());
+
 /**
- * Lowercase literal segments of the spec's base path and operation paths.
+ * Lowercase segments of the spec's base path and operation paths: literal words and `{param}` names.
  * @param {{ base?: string, ops?: Array<{ path: string }> }} spec @returns {Set<string>}
  */
 export function specVocabulary(spec) {
   const out = new Set();
   for (const p of [spec?.base || '', ...(spec?.ops || []).map((o) => o.path)]) {
-    for (const seg of String(p).split('/')) if (seg && !/\{[^}]*\}/.test(seg)) out.add(seg.toLowerCase());
+    for (const seg of String(p).split('/')) if (seg) out.add(seg.toLowerCase());
   }
   return out;
 }
 
 /**
- * Replace words that are not in the vocabulary with {word}. The first segment is kept (it names the area: /api, /admin).
+ * Replace words that are not in the vocabulary with {word}, and parameter names that are not in the spec with {id}
+ * (a `{name}` from Datadog APM can carry any text). The first segment is kept (it names the area: /api, /admin).
  * @param {string} path @param {Set<string>} vocab @returns {string}
  */
 export function maskWords(path, vocab) {
@@ -35,6 +42,7 @@ export function maskWords(path, vocab) {
   return String(path).split('/').map((seg) => {
     if (!seg) return seg;
     if (first) { first = false; return seg; }
+    if (foreignParam(seg, vocab)) return '{id}';
     return WORD.test(seg) && !vocab.has(seg.toLowerCase()) ? '{word}' : seg;
   }).join('/');
 }
@@ -60,11 +68,18 @@ export function foldWords(rows, spec, opt = {}) {
 
   /** @type {Set<string>} "row index #segment" to replace */
   const mark = new Set();
+  /** @type {Set<string>} "row index #segment" of a foreign `{name}` to replace with {id} (hide only) */
+  const idMark = new Set();
   if (mode === 'hide') {
     segs.forEach((s, i) => {
       if (!s) return;
       let first = true;
-      s.forEach((seg, j) => { if (!seg) return; if (first) { first = false; return; } if (isWord(seg)) mark.add(`${i}#${j}`); });
+      s.forEach((seg, j) => {
+        if (!seg) return;
+        if (first) { first = false; return; }
+        if (foreignParam(seg, vocab)) idMark.add(`${i}#${j}`);
+        else if (isWord(seg)) mark.add(`${i}#${j}`);
+      });
     });
   } else {
     /** @type {Map<string, { values: Set<string>, members: Array<[number, number]> }>} */
@@ -82,7 +97,7 @@ export function foldWords(rows, spec, opt = {}) {
     });
     for (const g of groups.values()) if (g.values.size >= MIN) for (const [i, j] of g.members) mark.add(`${i}#${j}`);
   }
-  if (!mark.size) return { rows, folded: [] };
+  if (!mark.size && !idMark.size) return { rows, folded: [] };
 
   /** @type {Map<string, any>} */
   const acc = new Map();
@@ -91,8 +106,9 @@ export function foldWords(rows, spec, opt = {}) {
   rows.forEach((r, i) => {
     let path = r.path;
     const s = segs[i];
+    if (s && s.some((_, j) => idMark.has(`${i}#${j}`))) path = s.map((seg, j) => (idMark.has(`${i}#${j}`) ? '{id}' : seg)).join('/');
     if (s && s.some((_, j) => mark.has(`${i}#${j}`))) {
-      path = s.map((seg, j) => (mark.has(`${i}#${j}`) ? '{word}' : seg)).join('/');
+      path = path.split('/').map((seg, j) => (mark.has(`${i}#${j}`) ? '{word}' : seg)).join('/');
       const pk = `${r.method} ${path}`;
       const p = pats.get(pk) || { method: r.method, pattern: path, paths: new Set(), calls: 0 };
       p.paths.add(r.path);

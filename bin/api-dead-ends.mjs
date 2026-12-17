@@ -5,7 +5,7 @@ import { readFile, mkdir, stat, lstat, access } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { parseUsage, addRow, toCsv } from '../src/usage.mjs';
-import { loadSpec, literalSegments } from '../src/spec.mjs';
+import { loadSpec, literalSegments, specSegments } from '../src/spec.mjs';
 import { parseSpecText } from '../src/yaml.mjs';
 import { isIdSegment } from '../src/template.mjs';
 import { classify } from '../src/classify.mjs';
@@ -194,15 +194,16 @@ if (NETWORK_CMD && !process.env.API_DEAD_ENDS_NO_NODE_NOTE) { const n = nodeSecu
 }
 if (v.version) { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); process.exit(0); }
 const CMD_HELP = {
-  query: `api-dead-ends query <source> [--service S] [--days N] [--index P] [--preset P] [--metric M] [--response FILE] [--spec F]
+  query: `api-dead-ends query <source> [--service S] [--days N] [--index P] [--preset P] [--metric M] [--hourly] [--response FILE] [--spec F]
 Prints the aggregation query to run in your tool (nothing is sent anywhere). Sources: elasticsearch, opensearch, datadog,
 datadog-apm, prometheus, loki, victorialogs, appinsights, azure-apim, cloudwatch, athena, bigquery, newrelic, dynatrace, splunk, csv, accesslog.
   --preset   Prometheus label set: otel, otel-old, spanmetrics, spring, prometheus-net, go-promhttp, express, fastapi, nginx-ingress, traefik, generic
   --metric   Datadog APM metric, e.g. trace.http.request.hits (Go), trace.servlet.request.hits (Java), trace.express.request.hits (Node)
   --response where you will save the response; printed hints then use the same file name
+  --hourly   datadog-apm, prometheus: 1-hour buckets (datadog-apm: at most 62 days, default 14)
 Field overrides: --method-field --path-field --status-field --service-field --time-field --exclude-filter --access-filter`,
   convert: `api-dead-ends convert <source> <file...> [--spec F] [--daily] [-o usage.csv]
-Turns saved responses into a usage table (method,path,calls,first_seen,last_seen,status[,day]).
+Turns saved responses into a usage table (method,path,calls,first_seen,last_seen,status[,day][,hour]).
   --spec       keep literal segments of your spec (v1beta1, oauth2…) instead of folding them into {id}
   --daily      one row per day → 30/7/3/1-day windows and recent spikes in the report
   --hourly     one row per hour → also "What changed today" (today vs the same hours on previous days)
@@ -543,6 +544,7 @@ try {
 }
 const keep = spec ? literalSegments(spec, isIdSegment) : new Set();
 /** @type {any} */ (fields).keep = [...keep];
+/** @type {any} */ (fields).literals = spec ? [...specSegments(spec)] : [];
 
 try {
   const cmd = pos[0];
@@ -552,6 +554,12 @@ try {
     for (const k of ['service', 'index', 'preset', 'metric', 'response']) if (v[k] != null && !/^[\w.:@\/*-]{1,200}$/.test(String(v[k]))) fail(`--${k} may contain only letters, digits and . _ - : / * @`);
     const src = Object.hasOwn(SOURCES, pos[1]) ? SOURCES[pos[1]] : undefined;
     if (!src) fail(`Unknown source "${pos[1]}". Use: ${Object.keys(SOURCES).join(', ')}`);
+    // --days goes into printed shell arithmetic: a whole number of days only
+    if (v.days !== undefined) {
+      const d = numFlag('days', 1, 3650);
+      if (!Number.isInteger(d)) fail('--days must be a whole number of days');
+      fields.days = d;
+    }
     let text = src.query(fields);
     if (v.response) {
       // keep the file name in the printed instructions consistent with NEXT-STEPS.md

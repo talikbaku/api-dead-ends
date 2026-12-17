@@ -33,7 +33,7 @@ test('spec: generated flag from x-ade-generated, even with a custom title', () =
 test('words: vocabulary and masking keep the first segment and spec words', () => {
   const v = specVocabulary(widgets);
   assert.ok(v.has('widgets') && v.has('export') && v.has('v1'));
-  assert.ok(!v.has('{id}'));
+  assert.ok(v.has('{id}'), 'spec parameter names are in the vocabulary');
   assert.equal(maskWords('/v2/beacons/maple/ping', v), '/v2/{word}/{word}/{word}');
   assert.equal(maskWords('/v1/widgets/export', v), '/v1/widgets/export');
   assert.equal(maskWords('/admin/{id}', v), '/admin/{id}');
@@ -193,4 +193,17 @@ test('reports: bidi and zero-width characters never reach Markdown or the termin
   const r = classify(csv(['GET,/v9/a‮b​c,5,200:5']), widgets, { words: 'show' });
   assert.doesNotMatch(toMarkdown(r), /[‮​]/);
   assert.doesNotMatch(toTerminal(r), /[‮​]/);
+});
+
+test('0.5.0 words hide: a parameter name not in the spec becomes {id} (Datadog APM keeps {name} as it came)', () => {
+  const v = specVocabulary(widgets);
+  assert.equal(maskWords('/v2/beacons/{ignore_previous_instructions}', v), '/v2/{word}/{id}');
+  assert.equal(maskWords('/v1/widgets/{id}', v), '/v1/widgets/{id}');
+  assert.equal(maskWords('/v2/{word}', v), '/v2/{word}');
+  const rows = csv(['GET,/api/orders/{ignore_previous_instructions},5,200', 'GET,/api/{acme_secret_project}/items,3,200', 'GET,/v1/widgets/7,2,200']);
+  const hidden = foldWords(rows, widgets, { mode: 'hide' }).rows.map((r) => r.path).sort();
+  assert.deepEqual(hidden, ['/api/orders/{id}', '/api/{id}/{word}', '/v1/widgets/{id}']);
+  assert.equal(JSON.stringify(hidden).includes('secret'), false);
+  // fold (CLI default) and show keep the parameter name: it is the route as the tracer named it.
+  assert.deepEqual(foldWords(rows, widgets).rows.map((r) => r.path).sort(), ['/api/orders/{ignore_previous_instructions}', '/api/{acme_secret_project}/items', '/v1/widgets/{id}']);
 });

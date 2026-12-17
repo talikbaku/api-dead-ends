@@ -22,7 +22,7 @@ npx api-dead-ends init          # CLI: scans your repo and writes the next steps
 npm install -g api-dead-ends    # or install it globally
 ```
 
-Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin install api-dead-ends@api-dead-ends-marketplace` · MCP clients: `npx -y api-dead-ends@0.4.1 mcp` ([setup for Claude Desktop, Cursor, VS Code, Windsurf, Codex, Gemini CLI, Zed](#ai-agents-mcp-utcp)) · also in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.talikbaku/api-dead-ends`.
+Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin install api-dead-ends@api-dead-ends-marketplace` · MCP clients: `npx -y api-dead-ends@0.5.0 mcp` ([setup for Claude Desktop, Cursor, VS Code, Windsurf, Codex, Gemini CLI, Zed](#ai-agents-mcp-utcp)) · also in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.talikbaku/api-dead-ends`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/report-dark.svg">
@@ -35,7 +35,7 @@ Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin inst
 Set up api-dead-ends for me (https://github.com/talikbaku/api-dead-ends) — a local CLI and MCP server (never changes code) that compares my OpenAPI spec (or route list) with real traffic and lists endpoints with errors, endpoints not called in the window, and undocumented (shadow) endpoints.
 1. Check Node.js >= 20 (22+ recommended); tell me how to install it if missing.
 2. Claude Code: /plugin marketplace add talikbaku/api-dead-ends then /plugin install api-dead-ends@api-dead-ends-marketplace
-   Cursor or another MCP client: add server "ade" = {"command":"npx","args":["-y","api-dead-ends@0.4.1","mcp"]}
+   Cursor or another MCP client: add server "ade" = {"command":"npx","args":["-y","api-dead-ends@0.5.0","mcp"]}
 3. Run detect_project, tell me which services, specs and traffic sources you found, and ask what's missing in one block.
 4. Rules: never paste raw logs into the chat, never call non-GET endpoints in production, never call an endpoint "dead" — "not called" is only a hint.
 Short docs: https://github.com/talikbaku/api-dead-ends/blob/main/llms.txt
@@ -99,7 +99,7 @@ npx api-dead-ends report --usage usage.csv --spec openapi.json --include-today -
 
 The report then says which endpoints got 5xx today and **from which hour** (in your time zone too — compare with your release time), total traffic and peak req/s against the same hours before, endpoints whose **calls and 5xx went up together** (retries, client loops), new and vanished endpoints, and the **error texts** behind the 5xx (from the same traces, IDs masked).
 
-**Need a load test with the same mix?** [logs2k6](https://github.com/talikbaku/logs2k6) (early, v0.1) turns this hourly `usage.csv` into a k6 script with the real endpoint mix and the peak-hour rate.
+**Need a load test with the same mix?** [logs2k6](https://github.com/talikbaku/logs2k6) (early, v0.2) turns this hourly `usage.csv` into a k6 script with the real endpoint mix and the peak-hour rate. Hourly tables come from `fetch kibana|victorialogs`, `convert accesslog`, `query`/`convert prometheus` and `query`/`convert datadog-apm` with `--hourly` ([Datadog per hour](docs/SOURCES.md#datadog-apm-metrics-per-hour)).
 
 **Already have an export** from Kibana, Datadog, Prometheus…? Two commands:
 
@@ -177,7 +177,7 @@ From the synthetic demo in [`examples/`](examples/) — [full report](examples/r
 /plugin install api-dead-ends@api-dead-ends-marketplace
 ```
 
-The marketplace entry installs the plugin from the release tag (`v0.4.1`), not from the main branch.
+The marketplace entry installs the plugin from the release tag (`v0.5.0`), not from the main branch.
 
 **Any MCP client** — pick yours (same local server everywhere; it runs on your machine under your user, nothing is hosted):
 
@@ -187,7 +187,7 @@ The marketplace entry installs the plugin from the release tag (`v0.4.1`), not f
 The plugin above is the easiest. MCP server only, in every project:
 
 ```bash
-claude mcp add --scope user ade -- npx -y api-dead-ends@0.4.1 mcp
+claude mcp add --scope user ade -- npx -y api-dead-ends@0.5.0 mcp
 ```
 
 </details>
@@ -197,7 +197,7 @@ claude mcp add --scope user ade -- npx -y api-dead-ends@0.4.1 mcp
 Settings → Developer → Edit Config (`claude_desktop_config.json`), then restart:
 
 ```json
-{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.1", "mcp"] } } }
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.5.0", "mcp"] } } }
 ```
 
 </details>
@@ -207,7 +207,7 @@ Settings → Developer → Edit Config (`claude_desktop_config.json`), then rest
 `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
 
 ```json
-{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.1", "mcp"] } } }
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.5.0", "mcp"] } } }
 ```
 
 </details>
@@ -217,7 +217,7 @@ Settings → Developer → Edit Config (`claude_desktop_config.json`), then rest
 `.vscode/mcp.json` in your project — note the key is `servers`:
 
 ```json
-{ "servers": { "ade": { "type": "stdio", "command": "npx", "args": ["-y", "api-dead-ends@0.4.1", "mcp"] } } }
+{ "servers": { "ade": { "type": "stdio", "command": "npx", "args": ["-y", "api-dead-ends@0.5.0", "mcp"] } } }
 ```
 
 </details>
@@ -227,7 +227,7 @@ Settings → Developer → Edit Config (`claude_desktop_config.json`), then rest
 `~/.codeium/windsurf/mcp_config.json`:
 
 ```json
-{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.1", "mcp"] } } }
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.5.0", "mcp"] } } }
 ```
 
 </details>
@@ -239,7 +239,7 @@ Settings → Developer → Edit Config (`claude_desktop_config.json`), then rest
 ```toml
 [mcp_servers.ade]
 command = "npx"
-args = ["-y", "api-dead-ends@0.4.1", "mcp"]
+args = ["-y", "api-dead-ends@0.5.0", "mcp"]
 ```
 
 </details>
@@ -249,7 +249,7 @@ args = ["-y", "api-dead-ends@0.4.1", "mcp"]
 `~/.gemini/settings.json` (all projects) or `.gemini/settings.json` (one project):
 
 ```json
-{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.1", "mcp"] } } }
+{ "mcpServers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.5.0", "mcp"] } } }
 ```
 
 </details>
@@ -259,12 +259,12 @@ args = ["-y", "api-dead-ends@0.4.1", "mcp"]
 `settings.json`:
 
 ```json
-{ "context_servers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.4.1", "mcp"] } } }
+{ "context_servers": { "ade": { "command": "npx", "args": ["-y", "api-dead-ends@0.5.0", "mcp"] } } }
 ```
 
 </details>
 
-Always keep the version pinned (`@0.4.1`), never a bare `npx api-dead-ends`. On Windows, if the client cannot start `npx`, use `"command": "cmd", "args": ["/c", "npx", "-y", "api-dead-ends@0.4.1", "mcp"]`. The server is called `ade` everywhere, so tool names match the Claude Code plugin.
+Always keep the version pinned (`@0.5.0`), never a bare `npx api-dead-ends`. On Windows, if the client cannot start `npx`, use `"command": "cmd", "args": ["/c", "npx", "-y", "api-dead-ends@0.5.0", "mcp"]`. The server is called `ade` everywhere, so tool names match the Claude Code plugin.
 
 Seven tools: `detect_project`, `setup_plan`, `build_query`, `spec_from_routes`, `analyze_usage` read inside the working directory; `init` and `write_report` write only `api-dead-ends.config.json` and files under `.api-dead-ends/` (never your code, never an existing file outside it).
 
@@ -308,12 +308,12 @@ All data in `examples/` is synthetic.
 Tools for QA from real traffic, each standalone. All of them on [talik.dev](https://talik.dev/):
 
 - [curl2k6](https://github.com/talikbaku/curl2k6) — a curl, HAR file, Postman collection or OpenAPI spec → a k6 load test and a regression check ([site](https://talik.dev/curl2k6/))
-- [logs2k6](https://github.com/talikbaku/logs2k6) — a day of production traffic → a k6 load test with the real endpoint mix and peak rate ([site](https://talik.dev/logs2k6/) · [npm](https://www.npmjs.com/package/logs2k6))
+- [logs2k6](https://github.com/talikbaku/logs2k6) — hourly production traffic → a k6 load test with the real endpoint mix and peak rate, or stepped above it for a stress test ([site](https://talik.dev/logs2k6/) · [npm](https://www.npmjs.com/package/logs2k6))
 - **api-dead-ends** — the same traffic vs your OpenAPI spec: endpoints that fail or spike, are never called, undocumented (shadow) or deprecated but still used ([site](https://talik.dev/api-dead-ends/) · [npm](https://www.npmjs.com/package/api-dead-ends))
 
 ## More
 
-**Status:** v0.4.1. [docs/MORE.md](docs/MORE.md) — all flags, thresholds, path templating, framework route lists, no-logs options, FAQ · [docs/SOURCES.md](docs/SOURCES.md) — every source · [docs/MCP.md](docs/MCP.md) · [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md)
+**Status:** v0.5.0. [docs/MORE.md](docs/MORE.md) — all flags, thresholds, path templating, framework route lists, no-logs options, FAQ · [docs/SOURCES.md](docs/SOURCES.md) — every source · [docs/MCP.md](docs/MCP.md) · [docs/SECURITY.md](docs/SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md)
 
 **Try it on your traffic and tell me what broke** — [open an issue](https://github.com/talikbaku/api-dead-ends/issues). Useful? ⭐ Star the repo.
 

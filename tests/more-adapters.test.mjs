@@ -49,7 +49,7 @@ test('splunk: CSV and JSON exports', () => {
 
 test('datadog-apm: series with normalized resource names', () => {
   assert.deepEqual(splitResource('get_/api/v1/orders/_id_'), { method: 'GET', path: '/api/v1/orders/{id}' });
-  assert.deepEqual(splitResource('GET /api/v1/orders/{order_id}'), { method: 'GET', path: '/api/v1/orders/{id}' });
+  assert.deepEqual(splitResource('GET /api/v1/orders/{order_id}'), { method: 'GET', path: '/api/v1/orders/{order_id}' });
   assert.deepEqual(splitResource('post_/api/transfer_fee'), { method: 'POST', path: '/api/transfer_fee' });
   const resp = { series: [
     { scope: 'resource_name:get_/api/x/_id_,http.status_code:200', pointlist: [[day(1) * 1000, 0], [day(3) * 1000, 12], [day(9) * 1000, 3]] },
@@ -60,6 +60,90 @@ test('datadog-apm: series with normalized resource names', () => {
   assert.equal(rows[0].calls, 15);
   assert.equal(rows[0].last_seen, '2026-11-09T00:00:00.000Z');
   assert.match(datadogApm.query({ service: 'svc' }), /trace\.http\.request\.hits\{service:svc\} by \{resource_name,http\.status_code\}/);
+});
+
+test('datadog-apm: route parameters keep their name; Datadog-normalised ones become {id}', () => {
+  assert.deepEqual(splitResource('GET /api/v1/categories/:slug'), { method: 'GET', path: '/api/v1/categories/{slug}' });
+  assert.deepEqual(splitResource('get_/api/v1/categories/:slug/items'), { method: 'GET', path: '/api/v1/categories/{slug}/items' });
+  assert.deepEqual(splitResource('GET /api/v1/orders/{id:int}'), { method: 'GET', path: '/api/v1/orders/{id}' });
+  // tag normalisation drops a trailing "_": "{id}" at the end of the resource becomes "_id"
+  assert.deepEqual(splitResource('get_/api/v1/orders/_id'), { method: 'GET', path: '/api/v1/orders/{id}' });
+  assert.deepEqual(splitResource('get_/api/v1/customers/_id_/orders'), { method: 'GET', path: '/api/v1/customers/{id}/orders' });
+  assert.deepEqual(splitResource('get_/_health'), { method: 'GET', path: '/_health' }); // a first segment stays literal
+});
+
+test('datadog-apm --hourly: query uses 1-hour buckets on whole hours, max 62 days', () => {
+  const q = datadogApm.query({ service: 'orders-api', hourly: true, days: 7, metric: 'trace.http.server.request.hits' });
+  assert.match(q, /sum:trace\.http\.server\.request\.hits\{service:orders-api\} by \{resource_name,http\.status_code\}\.as_count\(\)\.rollup\(sum, 3600\)/);
+  assert.match(q, /from=\$\(\( \$\(date \+%s\) \/ 3600 \* 3600 - 7 \* 86400 \)\)/);
+  assert.match(q, /convert datadog-apm datadog-apm\.json --hourly -o usage\.csv/);
+  assert.match(datadogApm.query({ hourly: true }), / - 14 \* 86400 /); // default window for hourly
+  assert.match(datadogApm.query({}), /rollup\(sum, 86400\)/); // daily stays the default
+  assert.match(datadogApm.query({}), / - 90 \* 86400 /);
+  assert.throws(() => datadogApm.query({ hourly: true, days: 63 }), /at most 62 days/);
+});
+
+test('datadog-apm --hourly: rollup(sum, 3600) response → one row per hour', async () => {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('./fixtures/datadog-apm.hourly.json', import.meta.url), 'utf8');
+  const rows = datadogApm.parse(text, { hourly: true });
+  assert.ok(rows.every((r) => r.hour && r.day === r.hour.slice(0, 10) && r.first_seen === `${r.hour}:00:00.000Z`));
+  const acc = new Map();
+  for (const r of rows) addRow(acc, r, { hourly: true });
+  const got = [...acc.values()].map((r) => `${r.method} ${r.path} ${r.hour} ${r.calls} ${[...r.status].map(([c, n]) => `${c}:${n}`).join('|')}`).sort();
+  assert.deepEqual(got, [
+    'GET /api/v1/customers/{id}/orders 2026-11-02T09 7 200:7',
+    'GET /api/v1/orders/{id} 2026-11-02T11 4 200:4',
+    'GET /api/v1/orders/{order_id} 2026-11-02T09 40 200:40',
+    'GET /api/v1/orders/{order_id} 2026-11-02T10 128 200:125|500:3',
+    'POST /api/v1/orders 2026-11-02T10 12 201:12',
+    'POST /api/v1/orders 2026-11-02T23 2 201:2',
+  ]); // null and zero points are skipped; an endpoint with no calls gives no rows
+  // the same response without --hourly still gives totals
+  const tot = datadogApm.parse(text);
+  assert.equal(tot.find((r) => r.path === '/api/v1/orders/{order_id}' && r.status === '200:165')?.last_seen, '2026-11-02T10:00:00.000Z');
+});
+
+test('datadog-apm --hourly: refuses daily (or widened) buckets instead of piling a day into hour 00', () => {
+  const daily = { series: [{ scope: 'resource_name:get_/api/v1/orders,http.status_code:200', interval: 86400000, pointlist: [[day(1) * 1000, 5], [day(2) * 1000, 6]] }] };
+  assert.throws(() => datadogApm.parse(JSON.stringify(daily), { hourly: true }), /needs 1-hour buckets, this response has 86400-second buckets/);
+  const noInterval = { series: [{ scope: 'resource_name:get_/api/v1/orders,http.status_code:200', pointlist: [[day(1) * 1000, 5], [day(2) * 1000, 6]] }] };
+  assert.throws(() => datadogApm.parse(JSON.stringify(noInterval), { hourly: true }), /1-hour buckets/);
+  assert.equal(datadogApm.parse(JSON.stringify(daily), { daily: true }).length, 2);
+});
+
+test('datadog-apm: a trailing "_name" is folded only when it names an ID; spec literals are never folded', () => {
+  // real routes that start with "_" stay literal (they used to turn into {id} and show up as "not called")
+  assert.deepEqual(splitResource('get_/api/v1/_search'), { method: 'GET', path: '/api/v1/_search' });
+  assert.deepEqual(splitResource('get_/api/_internal'), { method: 'GET', path: '/api/_internal' });
+  assert.deepEqual(splitResource('post_/index/_bulk'), { method: 'POST', path: '/index/_bulk' });
+  assert.deepEqual(splitResource('get_/v1/orders/_count'), { method: 'GET', path: '/v1/orders/_count' });
+  // Datadog-normalised ID parameters at the end still fold
+  assert.deepEqual(splitResource('get_/api/v1/orders/_order_id'), { method: 'GET', path: '/api/v1/orders/{id}' });
+  assert.deepEqual(splitResource('get_/api/v1/files/_uuid'), { method: 'GET', path: '/api/v1/files/{id}' });
+  // a segment the spec has as a literal is kept, even in the _x_ form
+  assert.deepEqual(splitResource('get_/api/_internal_/stats', new Set(['_internal_'])), { method: 'GET', path: '/api/_internal_/stats' });
+  assert.deepEqual(splitResource('get_/api/_internal_/stats'), { method: 'GET', path: '/api/{id}/stats' });
+  const resp = { series: [{ scope: 'resource_name:get_/api/v1/_search,http.status_code:200', pointlist: [[day(1) * 1000, 50]] }] };
+  assert.equal(datadogApm.parse(JSON.stringify(resp), { literals: ['_search'] })[0].path, '/api/v1/_search');
+});
+
+test('datadog-apm: unusual brace forms still become {id}', () => {
+  assert.equal(splitResource('GET /api/v1/orders/{id:\\d{3}}').path, '/api/v1/orders/{id}');
+  assert.equal(splitResource('GET /files/{*path}').path, '/files/{id}');
+  assert.equal(splitResource('GET /files/{path*}').path, '/files/{id}');
+  assert.equal(splitResource('GET /orders/{order-id}').path, '/orders/{id}');
+});
+
+test('datadog-apm --hourly without "interval": bucket size from the gaps, refused when unknown', () => {
+  const one = { series: [{ scope: 'resource_name:get_/a,http.status_code:200', pointlist: [[1793577600000, 500]] }] };
+  assert.throws(() => datadogApm.parse(JSON.stringify(one), { hourly: true }), /cannot tell the bucket size/);
+  // a single-point series is fine when another series in the response shows 1-hour buckets
+  const mixed = { series: [one.series[0], { scope: 'resource_name:get_/b,http.status_code:200', pointlist: [[1793577600000, 1], [1793581200000, 2]] }] };
+  assert.equal(datadogApm.parse(JSON.stringify(mixed), { hourly: true }).length, 3);
+  // with interval, a single point is fine
+  const withIv = { series: [{ ...one.series[0], interval: 3600000 }] };
+  assert.equal(datadogApm.parse(JSON.stringify(withIv), { hourly: true })[0].hour, '2026-11-02T00');
 });
 
 test('newrelic: NerdGraph facets, transaction names', () => {

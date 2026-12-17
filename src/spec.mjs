@@ -120,3 +120,16 @@ export function literalSegments(spec, isId) {
   }
   return out;
 }
+
+/**
+ * Every literal segment of the spec's base path and operation paths, lowercase. Adapters that rewrite
+ * paths before templating (Datadog APM resource names) use it so a real route segment (`_search`) is never folded.
+ * @param {{ ops: Operation[], base: string }} spec
+ */
+export function specSegments(spec) {
+  const out = new Set();
+  for (const p of [spec.base, ...spec.ops.map((o) => o.path)]) {
+    for (const seg of String(p || '').split('/')) if (seg && !/[{}]/.test(seg)) out.add(seg.toLowerCase());
+  }
+  return out;
+}

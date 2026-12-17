@@ -111,6 +111,16 @@ test('baseline: CI fails only on new shadow', () => {
   assert.equal(compareBaseline(classify([], spec), { shadow: [] }).fail, false);
 });
 
+test('baseline: an old {id} key still matches a shadow endpoint whose parameter now keeps its name', () => {
+  const sh = (/** @type {string} */ path) => ({ shadow: [{ method: 'GET', path, calls: 3 }], endpoints: [] });
+  const old = { shadow: ['GET /api/v1/categories/{id}', 'GET /api/v1/{word}/x'] };
+  assert.equal(compareBaseline(/** @type {any} */ (sh('/api/v1/categories/{slug}')), old).fail, false);
+  assert.equal(compareBaseline(/** @type {any} */ (sh('/api/v1/categories/{slug}/items')), old).fail, true);
+  assert.equal(compareBaseline(/** @type {any} */ (sh('/api/v1/products/{slug}')), old).fail, true);
+  // {word} keeps its own meaning: it is not a parameter
+  assert.equal(compareBaseline(/** @type {any} */ (sh('/api/v1/{id}/x')), old).fail, true);
+});
+
 test('spec first: literal segments that look like ids are not folded (oauth2, 2024)', async () => {
   const { literalSegments } = await import('../src/spec.mjs');
   const { isIdSegment } = await import('../src/template.mjs');

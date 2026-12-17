@@ -217,3 +217,36 @@ test('0.4.0 cli: the Node end-of-life note is shown only for network commands', 
   const quiet = runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } }, 'fetch', 'victorialogs');
   assert.doesNotMatch(quiet.stderr, /end-of-life/);
 });
+
+test('cli: datadog-apm --hourly → query text and an hourly usage.csv (logs2k6 input)', () => {
+  const q = run('query', 'datadog-apm', '--service', 'orders-api', '--days', '7', '--hourly', '--metric', 'trace.http.server.request.hits', '--response', 'dd-hourly.json');
+  assert.equal(q.status, 0, q.stderr);
+  assert.match(q.stdout, /rollup\(sum, 3600\)' > dd-hourly\.json/);
+  assert.match(q.stdout, /convert datadog-apm dd-hourly\.json --hourly/);
+  const big = run('query', 'datadog-apm', '--hourly', '--days', '90');
+  assert.equal(big.status, 2);
+  assert.match(big.stderr, /at most 62 days/);
+  // --days goes into printed shell arithmetic: only whole days from 1 are accepted
+  for (const d of ['abc', '-5', '0', '0.5']) {
+    const bad = run('query', 'datadog-apm', '--hourly', `--days=${d}`);
+    assert.equal(bad.status, 2, `--days ${d}: ${bad.stdout}`);
+    assert.doesNotMatch(bad.stdout, /NaN/);
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), 'ade-'));
+  const c = run('convert', 'datadog-apm', join(FX, 'datadog-apm.hourly.json'), '--hourly', '-o', join(dir, 'usage.csv'));
+  assert.equal(c.status, 0, c.stderr);
+  const lines = readFileSync(join(dir, 'usage.csv'), 'utf8').trim().split('\n');
+  assert.equal(lines[0], 'method,path,calls,first_seen,last_seen,status,day,hour');
+  assert.ok(lines.includes('GET,/api/v1/orders/{order_id},128,2026-11-02T10:00:00.000Z,2026-11-02T10:00:00.000Z,200:125|500:3,2026-11-02,2026-11-02T10'), lines.join('\n'));
+  assert.equal(lines.length, 7);
+});
+
+test('cli: convert datadog-apm --spec keeps the spec\'s literal segments (a real route is never reported as not called)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-'));
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 't', version: '1' }, paths: { '/api/v1/_lookup_/x': { get: {} } } }));
+  writeFileSync(join(dir, 'dd.json'), JSON.stringify({ series: [{ scope: 'resource_name:get_/api/v1/_lookup_/x,http.status_code:200', interval: 3600000, pointlist: [[1793577600000, 50]] }] }));
+  const c = run('convert', 'datadog-apm', join(dir, 'dd.json'), '--hourly', '--spec', join(dir, 'spec.json'), '-o', join(dir, 'usage.csv'));
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(readFileSync(join(dir, 'usage.csv'), 'utf8'), /\nGET,\/api\/v1\/_lookup_\/x,50,/);
+});

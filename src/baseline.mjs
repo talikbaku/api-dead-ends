@@ -18,8 +18,11 @@ export function makeBaseline(r) {
 export function compareBaseline(r, base, opt = {}) {
   const failOn = new Set(opt.failOn ?? ['new-shadow']);
   const known = new Set(base?.shadow ?? []);
+  // Parameter names do not matter: baselines written before 0.5.0 saved every parameter as {id} ({order_id} now keeps its name).
+  const knownParams = new Set([...known].map((b) => anyParam(String(b))));
   // A {word} segment (words folded or hidden at report time) matches any word in older baselines that kept the literal.
-  const isKnown = (/** @type {string} */ k) => known.has(k) || (k.includes('{word}') && [...known].some((b) => wordMatch(k, b)));
+  const isKnown = (/** @type {string} */ k) => known.has(k) || knownParams.has(anyParam(k))
+    || (k.includes('{word}') && [...known].some((b) => wordMatch(k, b)));
   const newShadow = r.shadow.filter((s) => !isKnown(`${s.method} ${s.path}`));
   const prevDep = new Map((base?.deprecatedInUse ?? []).map((/** @type {any} */ d) => [d.key, d.calls]));
   const depGrowth = r.endpoints
@@ -34,4 +37,9 @@ function wordMatch(cur, old) {
   const a = cur.split('/'), b = String(old).split('/');
   if (a.length !== b.length) return false;
   return a.every((x, i) => x === b[i] || (x.endsWith('{word}') && x.slice(0, -6) === b[i].slice(0, x.length - 6) && /^[a-z][a-z_-]{1,40}$/i.test(b[i].slice(x.length - 6))));
+}
+
+/** Key with every named path parameter written as {id} ({word} stays: it stands for a folded word, not a parameter). @param {string} k */
+function anyParam(k) {
+  return k.split('/').map((seg) => (/^\{[^{}/]+\}$/.test(seg) && seg !== '{word}' ? '{id}' : seg)).join('/');
 }

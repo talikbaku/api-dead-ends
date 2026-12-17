@@ -92,34 +92,54 @@ export const splunk = {
 };
 
 // ---------- Datadog APM metrics (long history: usually 15 months) ----------
+// A series holds at most 1,500 points (docs.datadoghq.com/dashboards/functions/rollup/): 1-hour buckets → at most 62 days per query.
+const DD_MAX_HOURLY_DAYS = 62;
+
 export const datadogApm = {
-  /** @param {Q} o */
+  /** @param {Q & { hourly?: boolean }} o */
   query(o = {}) {
     const metric = o.metric || 'trace.http.request.hits';
-    const days = o.days ?? 90;
-    const q = `sum:${metric}{${o.service ? `service:${o.service}` : '*'}} by {resource_name,http.status_code}.as_count().rollup(sum, 86400)`;
+    const hourly = Boolean(o.hourly);
+    const days = o.days ?? (hourly ? 14 : 90);
+    if (hourly && days > DD_MAX_HOURLY_DAYS) throw new Error(`datadog-apm --hourly: at most ${DD_MAX_HOURLY_DAYS} days per query (Datadog returns up to 1,500 points per series). Use --days ${DD_MAX_HOURLY_DAYS} or less, or save one response per window (edit from/to) and convert them together.`);
+    const step = hourly ? 3600 : 86400;
+    const q = `sum:${metric}{${o.service ? `service:${o.service}` : '*'}} by {resource_name,http.status_code}.as_count().rollup(sum, ${step})`;
+    const from = hourly ? `$(( $(date +%s) / 3600 * 3600 - ${days} * 86400 ))` : `$(( $(date +%s) - ${days} * 86400 ))`;
+    const to = hourly ? '$(( $(date +%s) / 3600 * 3600 ))' : '$(date +%s)';
     return [
-      '# Datadog APM trace metrics — months of history, the best source for "not seen".',
+      '# Datadog APM trace metrics — months of history, the best source for "not seen". Counted on all traffic, before trace sampling.',
       '# The operation name in the metric depends on the tracer: trace.http.request.hits (Go net/http), trace.servlet.request.hits (Java),',
       '# trace.aspnet_core.request.hits (.NET), trace.express.request.hits (Node), trace.flask.request.hits / trace.django.request.hits (Python),',
-      '# trace.rack.request.hits (Ruby). Find yours in Metrics Explorer: trace.*.hits for the service. Override with --metric.',
+      '# trace.rack.request.hits (Ruby), trace.http.server.request.hits (spans named http.server.request, e.g. OpenTelemetry).',
+      '# Find yours in Metrics Explorer: trace.*.hits for the service. Override with --metric.',
+      ...(hourly ? [`# --hourly: 1-hour buckets, whole hours only (the current hour is left out); at most ${DD_MAX_HOURLY_DAYS} days per query.`] : []),
       `curl -sS --get 'https://api.datadoghq.com/api/v1/query' -H "DD-API-KEY: $DD_API_KEY" -H "DD-APPLICATION-KEY: $DD_APP_KEY" \\`,
-      `  --data-urlencode "from=$(( $(date +%s) - ${days} * 86400 ))" --data-urlencode "to=$(date +%s)" \\`,
+      `  --data-urlencode "from=${from}" --data-urlencode "to=${to}" \\`,
       `  --data-urlencode 'query=${q}' > datadog-apm.json`,
-      '# Then: api-dead-ends convert datadog-apm datadog-apm.json',
+      `# Then: api-dead-ends convert datadog-apm datadog-apm.json${hourly ? ' --hourly -o usage.csv' : ''}`,
       '# Note: resource_name in tags is normalized (lowercase, some characters → "_"). For exact names use the Spans API (datadog source, ~15 days).',
     ].join('\n');
   },
-  /** @param {string} text @param {{ daily?: boolean }} [o] */
+  /** @param {string} text @param {{ daily?: boolean, hourly?: boolean, literals?: Iterable<string> }} [o]  literals: the spec's literal path segments (never folded) */
   parse(text, o = {}) {
+    const literals = new Set([...(o.literals ?? [])].map((x) => String(x).toLowerCase()));
     const out = [];
     for (const d of splitJson(text)) {
       if (!Array.isArray(d?.series)) throw new Error('Datadog metrics: no series in the response');
+      const respGap = o.hourly ? gapSec(d.series.flatMap((/** @type {any} */ x) => (Array.isArray(x.pointlist) ? x.pointlist : [])).sort((a, b) => Number(a[0]) - Number(b[0]))) : 0;
       for (const s of d.series) {
         const tags = Object.fromEntries(String(s.scope || '').split(',').concat(s.tag_set || []).map((t) => [t.slice(0, t.indexOf(':')), t.slice(t.indexOf(':') + 1)]));
-        const { method, path } = splitResource(tags.resource_name || '');
+        const { method, path } = splitResource(tags.resource_name || '', literals);
+        const points = Array.isArray(s.pointlist) ? s.pointlist : [];
+        if (o.hourly) {
+          // hourly rows need 1-hour buckets: a daily rollup, or one Datadog widened to stay under 1,500 points, would put a day's calls into hour 00.
+          // Without `interval`, the smallest gap in this series, else in the whole response; no gap at all → the bucket size is unknown: refuse.
+          const iv = Number(s.interval) > 0 ? Number(s.interval) / 1000 : gapSec(points) || respGap;
+          if (!iv) throw new Error('Datadog metrics: --hourly cannot tell the bucket size (no "interval" in the series and too few points). Save the response of the query printed by `query datadog-apm --hourly`.');
+          if (iv > 3600) throw new Error(`Datadog metrics: --hourly needs 1-hour buckets, this response has ${iv}-second buckets. Print the query with \`query datadog-apm --hourly\` (rollup(sum, 3600), at most ${DD_MAX_HOURLY_DAYS} days).`);
+        }
         let calls = 0, first = '', last = '';
-        for (const [ms, val] of s.pointlist || []) {
+        for (const [ms, val] of points) {
           const n = Number(val);
           if (!(n > 0)) continue;
           calls += n;
@@ -130,12 +150,13 @@ export const datadogApm = {
         calls = Math.round(calls);
         if (!calls || !path) continue;
         const st = tags['http.status_code'];
-        if (o.daily) {
-          for (const [ms, val] of s.pointlist || []) {
+        if (o.daily || o.hourly) {
+          // rollup buckets are aligned to UNIX time; a point is stamped with the start of its bucket
+          for (const [ms, val] of points) {
             const n = Math.round(Number(val));
             if (!(n > 0)) continue;
             const t = new Date(Number(ms)).toISOString();
-            out.push({ method, path, calls: n, first_seen: t, last_seen: t, day: t.slice(0, 10), status: st ? `${st}:${n}` : '' });
+            out.push({ method, path, calls: n, first_seen: t, last_seen: t, day: t.slice(0, 10), ...(o.hourly ? { hour: t.slice(0, 13) } : {}), status: st ? `${st}:${n}` : '' });
           }
         } else out.push({ method, path, calls, first_seen: first, last_seen: last, status: st ? `${st}:${calls}` : '' });
       }
@@ -144,11 +165,40 @@ export const datadogApm = {
   },
 };
 
-/** "get_/api/v1/orders/_id_" or "GET /api/v1/orders/{id}" → { method, path } */
-export function splitResource(/** @type {string} */ r) {
+/** A trailing Datadog-normalised parameter: `_id`, `_order_id`, `_uuid`, `_api_key`… (not `_search`, `_bulk`, `_internal`). */
+const TRAILING_ID = /^_(?:[a-z0-9]+_)*(?:id|uuid|guid|key|slug)$/i;
+
+/** Smallest gap between points in seconds (0 when there are fewer than two). @param {Array<[number, number]>} points */
+function gapSec(points) {
+  let g = 0;
+  for (let i = 1; i < points.length; i++) {
+    const x = (Number(points[i][0]) - Number(points[i - 1][0])) / 1000;
+    if (x > 0 && (!g || x < g)) g = x;
+  }
+  return g;
+}
+
+/**
+ * "get_/api/v1/orders/_id_", "GET /api/v1/orders/{order_id}" or "GET /api/v1/categories/:slug" → { method, path }.
+ * Route parameters keep their name in OpenAPI form (`:slug` / `{slug}` → `{slug}`, as `spec from-routes` does);
+ * other brace forms (`{id:\d{3}}`, `{*path}`, `{order-id}`) become `{id}`.
+ * Datadog's tag normalisation turns `{id}` into `_id_`, or `_id` / `_order_id` as the last, non-first segment
+ * (Datadog drops a trailing "_") → `{id}`. A trailing `_search`, `_bulk` or `_internal` is a real route segment and stays.
+ * Segments in `literals` (the spec's literal segments, lowercase) are never folded.
+ * @param {string} r @param {Set<string>} [literals]
+ */
+export function splitResource(r, literals) {
   const m = r.match(/^([a-zA-Z]+)[ _](\/.*)$/);
   if (!m) return { method: '', path: r.startsWith('/') ? r : '' };
-  const path = m[2].split('/').map((seg) => (/^_[a-z0-9_]*_$/i.test(seg) || /^\{.+\}$/.test(seg) || /^:\w+$/.test(seg) ? '{id}' : seg)).join('/');
+  const segs = m[2].split('/');
+  const path = segs.map((seg, i) => {
+    if (literals?.has(seg.toLowerCase())) return seg;
+    let p;
+    if ((p = seg.match(/^:(\w+)\??$/)) || (p = seg.match(/^\{(\w+)(?::[^{}]*)?\??\}$/))) return `{${p[1]}}`;
+    if (/^\{.+\}$/.test(seg)) return '{id}';
+    if (/^_[a-z0-9_]*_$/i.test(seg) || (i > 1 && i === segs.length - 1 && TRAILING_ID.test(seg))) return '{id}';
+    return seg;
+  }).join('/');
   return { method: m[1].toUpperCase(), path };
 }
 

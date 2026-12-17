@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { detectProject } from './setup/detect.mjs';
 import { SOURCES, ROUTE_SOURCES, recommendSource, promPreset, buildSteps, safeName } from './setup/plan.mjs';
 import { parseRoutes, routesToOpenApi } from './routes.mjs';
-import { loadSpec, literalSegments } from './spec.mjs';
+import { loadSpec, literalSegments, specSegments } from './spec.mjs';
 import { parseSpecText } from './yaml.mjs';
 import { isIdSegment } from './template.mjs';
 import { stripUnsafe } from './textsafe.mjs';
@@ -184,7 +184,7 @@ async function loadInputs(cwd, a) {
   if (a.usage) dailyRows = parseUsage(await readInside(cwd, a.usage), { keep, daily: true });
   else if (a.response && Object.hasOwn(ADAPTERS, a.source)) {
     const acc = new Map();
-    for (const r of ADAPTERS[a.source].parse(await readInside(cwd, a.response), { daily: true })) addRow(acc, r, { keep, daily: true });
+    for (const r of ADAPTERS[a.source].parse(await readInside(cwd, a.response), { daily: true, literals: specSegments(spec) })) addRow(acc, r, { keep, daily: true });
     dailyRows = [...acc.values()];
   } else throw new Error('pass usage, or response + source');
   const words = a.words ?? 'hide';
