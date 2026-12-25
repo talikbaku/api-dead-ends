@@ -320,7 +320,7 @@ export async function collectErrors(search, o) {
   ].join('; ');
   return {
     since: `last ${hours} h`,
-    note: cleanText(`Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request counted once' : ''}. 5xx counted as distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`),
+    note: cleanText(`Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request read once' : ''}; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`),
     fields: { trace: o.traceField, error: o.errorField, ...(o.levelField && level !== 'any' ? { level: o.levelField } : {}) },
     ...(twins ? { twinTraces: twins } : {}),
     endpoints,

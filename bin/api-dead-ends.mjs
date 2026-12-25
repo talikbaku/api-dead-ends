@@ -5,7 +5,7 @@ import { readFile, mkdir, stat, lstat, access } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { parseUsage, addRow, toCsv } from '../src/usage.mjs';
-import { loadSpec, literalSegments, specSegments } from '../src/spec.mjs';
+import { loadSpec, literalSegments, specSegments, matchOp } from '../src/spec.mjs';
 import { parseSpecText } from '../src/yaml.mjs';
 import { isIdSegment } from '../src/template.mjs';
 import { classify } from '../src/classify.mjs';
@@ -20,7 +20,7 @@ import { toHtml } from '../src/html.mjs';
 import { writeSafe } from '../src/safewrite.mjs';
 import { nodeSecurityNote } from '../src/nodecheck.mjs';
 import { computeWindows } from '../src/windows.mjs';
-import { specFromTraffic, EMPTY_SPEC } from '../src/traffic.mjs';
+import { specFromTraffic, EMPTY_SPEC, TRAFFIC_MIN_SIBLINGS } from '../src/traffic.mjs';
 import { makeBaseline, compareBaseline } from '../src/baseline.mjs';
 import * as es from '../src/adapters/elasticsearch.mjs';
 import { datadog, appinsights, prometheus, loki, cloudwatch, victorialogs } from '../src/adapters/others.mjs';
@@ -664,9 +664,11 @@ try {
     const usageText = await readFile(v.usage, 'utf8');
     const wordMode = /** @type {'show'|'fold'|'hide'} */ (WORD_MODES.includes(String(v.words)) ? String(v.words) : 'fold');
     // Words in undocumented paths (customer slugs, names) are folded before any analysis; usage.csv itself stays raw.
-    const fd = foldWords(parseUsage(usageText, { keep, daily: true }), spec || EMPTY_SPEC, { mode: wordMode });
+    // Without a spec no word is known: fold only positions with many different words (slugs, names), not route names.
+    const fOpt = { mode: wordMode, ...(trafficOnly ? { minSiblings: TRAFFIC_MIN_SIBLINGS } : {}) };
+    const fd = foldWords(parseUsage(usageText, { keep, daily: true }), spec || EMPTY_SPEC, fOpt);
     const dailyRows = fd.rows;
-    const hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec || EMPTY_SPEC, { mode: wordMode }).rows;
+    const hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec || EMPTY_SPEC, fOpt).rows;
     // No spec: the operations come from the traffic (after word folding); nothing is "undocumented" or "not called".
     if (trafficOnly) {
       spec = specFromTraffic(dailyRows);
@@ -736,6 +738,11 @@ try {
 
 function errorsFile(/** @type {any} */ j) {
   if (!j || !Array.isArray(j.endpoints)) fail(`${v.errors} is not an error-texts file (from fetch kibana|victorialogs --errors).`);
+  // error texts carry the logged path; the changes table the spec operation: note which operation each one is
+  for (const e of j.endpoints) {
+    const op = spec && e && typeof e.method === 'string' && typeof e.path === 'string' ? matchOp(spec.ops, e.method, e.path) : null;
+    if (op && op.path !== e.path) e.op = op.path;
+  }
   return j;
 }
 

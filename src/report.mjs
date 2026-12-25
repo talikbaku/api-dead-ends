@@ -94,7 +94,7 @@ export function toMarkdown(r, opt = {}) {
     // drop columns that are empty in every row
     const keepCol = head.map((_, i) => rows.some((row) => row[i] !== '' && row[i] !== undefined));
     const H = head.filter((_, i) => keepCol[i]);
-    L.push(`| ${H.join(' | ')} |`, `|${H.map((h) => (/^(Calls|5xx|4xx|Requests|Share)/.test(h) ? '---:' : '---')).join('|')}|`);
+    L.push(`| ${H.join(' | ')} |`, `|${H.map((h) => (/^(Calls|5xx(?! took)|4xx|Requests|Share)/.test(h) ? '---:' : '---')).join('|')}|`);
     for (const row of rows) L.push(`| ${row.filter((_, i) => keepCol[i]).join(' | ')} |`);
     L.push('');
   };
@@ -110,7 +110,7 @@ export function toMarkdown(r, opt = {}) {
     if (ch.loadAndErrors?.length) sec('Calls and 5xx up together', ['Method', 'Path', 'Calls change', '5xx today', 'Before (avg)', 'Peak req/s'],
       ch.loadAndErrors.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), ratio(x.calls, x.callsBefore), f1(x.e5), f1(x.e5Before), rps(x.peakRps)]),
       'More calls on an endpoint that now fails: retries, a client loop or an exhausted pool are common causes.');
-    const minutes = (/** @type {any} */ x) => peakText(peakWindow((opt.errors?.endpoints || []).find((/** @type {any} */ e) => e.method === x.method && e.path === x.path)?.timeline));
+    const minutes = (/** @type {any} */ x) => peakText(peakWindow((opt.errors?.endpoints || []).find((/** @type {any} */ e) => e.method === x.method && (e.op || e.path) === x.path)?.timeline));
     if (ch.errorsUp.length) sec('5xx up today', ['Method', 'Path', '5xx today', 'Before (avg)', 'First hour with a jump', 'Shape', 'Calls change'],
       ch.errorsUp.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.e5), f1(x.e5Before), x.firstErrorHour == null ? '—' : hourLabel(ch.today, x.firstErrorHour, opt.tz),
         [x.burst ? `burst in one hour, not a trend (${hourLabel(ch.today, x.burstHour, opt.tz)})` : '', txt(minutes(x))].filter(Boolean).join('; '), ratio(x.calls, x.callsBefore)]),
@@ -123,7 +123,7 @@ export function toMarkdown(r, opt = {}) {
       [...ch.appeared.slice(0, 10).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.calls), '0', 'new']), ...ch.vanished.slice(0, 10).map((/** @type {any} */ x) => [txt(x.method), code(x.path), '0', f1(x.callsBefore), 'gone'])]);
   }
   if (opt.errors?.endpoints?.length) {
-    L.push('## Error texts', '', txt(opt.errors.note || ''), '');
+    L.push('## Error texts', '', String(opt.errors.note || '').replace(UNSAFE, ' ').slice(0, 400).replace(/[|`*_<>#\[\]]/g, (c) => `\\${c}`), '');
     const dr = opt.errors.doubleRecords;
     if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: fetch again with \`--access-filter\` so each request is counted once.`, '');
     for (const e of opt.errors.endpoints) {
@@ -167,7 +167,7 @@ export function toMarkdown(r, opt = {}) {
   if (!noSpec) sec('Undocumented: called, not in the spec', ['Method', 'Path', 'Calls', 'Why', 'Risk', 'Statuses'],
     r.shadow.slice(0, TOP).map((s) => [s.method, code(s.path), n(s.calls), why(s), flag(s), st(s.status, 3)]),
     fw.length ? `Words in undocumented paths (often customer slugs or names) are shown as \`{word}\`: ${pl(fw.length, 'pattern')}, ${pl(fw.reduce((a, x) => a + (Number(x.values) || 0), 0), 'distinct path')}. Pass \`--words show\` to see them.` : '');
-  if (r.ambiguous.length) sec('Possibly separate routes (hint)', ['Method', 'Path seen', 'Counted as', 'Calls', 'Values'],
+  if (r.ambiguous.length && !noSpec) sec('Possibly separate routes (hint)', ['Method', 'Path seen', 'Counted as', 'Calls', 'Values'],
     r.ambiguous.map((a) => [a.method, code(a.path), code(a.matched), n(a.calls), /** @type {any} */ (a).values > 1 ? n(/** @type {any} */ (a).values) : '']),
     'A word landed on a spec parameter and was counted into that operation. If your app has its own route for it (e.g. `/orders/export`), that route is undocumented; if the parameter is a slug (`/categories/books`), ignore this.');
   if (opt.duplicates) sec('Repeated non-GET requests (duplicates)', ['Method', 'Path', 'Calls', 'Repeats', 'Share', 'Note'],
@@ -231,7 +231,7 @@ export function toTerminal(r, opt = {}) {
     if (!ch.previousDays.length) L.push(`${c.d}  ${ch.note}${c.x}`);
     // one line per endpoint: 5xx, start hour and, when calls rose with them, the calls change
     const together = new Set((ch.loadAndErrors || []).map((/** @type {any} */ x) => `${x.method} ${x.path}`));
-    for (const x of ch.errorsUp.slice(0, top)) L.push(row(x.method, x.path, `${n(x.e5)} × 5xx (before ${n(Math.round(x.e5Before))})${x.burst ? `, burst in one hour (${hourLabel(ch.today, x.burstHour, opt.tz)}), not a trend` : x.firstErrorHour == null ? '' : `, first jump at ${hourLabel(ch.today, x.firstErrorHour, opt.tz)}`}${together.has(`${x.method} ${x.path}`) ? `, calls ${pc(x.calls, x.callsBefore)} too` : ''}${(() => { const m = peakText(peakWindow((opt.errors?.endpoints || []).find((/** @type {any} */ e) => e.method === x.method && e.path === x.path)?.timeline)); return m ? `; ${m}` : ''; })()}`));
+    for (const x of ch.errorsUp.slice(0, top)) L.push(row(x.method, x.path, `${n(x.e5)} × 5xx (before ${n(Math.round(x.e5Before))})${x.burst ? `, burst in one hour (${hourLabel(ch.today, x.burstHour, opt.tz)}), not a trend` : x.firstErrorHour == null ? '' : `, first jump at ${hourLabel(ch.today, x.firstErrorHour, opt.tz)}`}${together.has(`${x.method} ${x.path}`) ? `, calls ${pc(x.calls, x.callsBefore)} too` : ''}${(() => { const m = peakText(peakWindow((opt.errors?.endpoints || []).find((/** @type {any} */ e) => e.method === x.method && (e.op || e.path) === x.path)?.timeline)); return m ? `; ${m}` : ''; })()}`));
     const shown = new Set(ch.errorsUp.slice(0, top).map((/** @type {any} */ x) => `${x.method} ${x.path}`));
     for (const x of ch.callsUp.filter((/** @type {any} */ x) => !shown.has(`${x.method} ${x.path}`)).slice(0, 2)) L.push(row(x.method, x.path, `calls ${pc(x.calls, x.callsBefore)}`));
     if (ch.load) L.push(`${c.d}  peak ${rps(ch.load.peakRps)} req/s at ${hourLabel(ch.today, ch.load.peakHour, opt.tz)} (before ${rps(ch.load.peakRpsBefore)})${c.x}`);

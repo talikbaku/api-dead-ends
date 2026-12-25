@@ -8,6 +8,12 @@ import { isNoiseCandidate } from './classify.mjs';
 import { routesToOpenApi } from './routes.mjs';
 import { loadSpec } from './spec.mjs';
 
+/**
+ * `--words fold` without a spec: no word is known, so a position is folded into {word} only when it holds this many
+ * different words (customer slugs, names), not three as with a spec — /api/orders, /api/carts, /api/users stay apart.
+ */
+export const TRAFFIC_MIN_SIBLINGS = 20;
+
 /** An empty spec: what words are folded against before the operations are built. */
 export const EMPTY_SPEC = Object.freeze({ title: '', version: '', base: '', ops: [], generated: true });
 

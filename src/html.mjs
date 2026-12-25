@@ -56,7 +56,7 @@ export function toHtml(r, extra = {}) {
     tz: extra.tz || '',
   };
   function minutesOf(/** @type {any} */ x) {
-    const e = (extra.errors?.endpoints || []).find((/** @type {any} */ y) => y.method === x.method && y.path === x.path);
+    const e = (extra.errors?.endpoints || []).find((/** @type {any} */ y) => y.method === x.method && (y.op || y.path) === x.path);
     return e ? peakText(peakWindow(e.timeline)) : '';
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');

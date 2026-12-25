@@ -504,3 +504,15 @@ test('report: "First hour with a jump", a burst label and the minutes from error
   assert.ok(!html.includes('"timeline"'), 'the page gets text, not the raw timeline');
   assert.ok(html.includes('"burst":"burst in one hour, not a trend"') && html.includes('"firstJump":"First hour with a jump"'));
 });
+
+test('cli report without --spec: route names stay apart; a position with many words (slugs) is still folded', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-v060-'));
+  const routes = ['orders', 'carts', 'users', 'products', 'invoices'].map((w) => `GET,/api/${w},100,200:100`);
+  const slugs = Array.from({ length: 25 }, (_, i) => `GET,/shop/brand-${String.fromCharCode(97 + i)}x/items,3,200:3`);
+  writeFileSync(join(dir, 'u.csv'), ['method,path,calls,status', ...routes, ...slugs].join('\n') + '\n');
+  const r = cli('report', '--usage', join(dir, 'u.csv'), '--days', '7', '--json');
+  assert.equal(r.status, 0, r.stderr);
+  const paths = JSON.parse(r.stdout).endpoints.map((e) => e.path);
+  for (const w of ['orders', 'carts', 'users', 'products', 'invoices']) assert.ok(paths.includes(`/api/${w}`), w);
+  assert.ok(paths.includes('/shop/{word}/items'), paths.join(' '));
+});

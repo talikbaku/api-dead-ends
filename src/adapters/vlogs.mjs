@@ -323,7 +323,7 @@ export async function collectVlErrors(request, o) {
   ].join('; ');
   return {
     since: `last ${o.hours} h`,
-    note: plain(`Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request counted once, the error text from the one that has it' : ''}. 5xx counted as distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`).slice(0, 400),
+    note: plain(`Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request read once' : ''}; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`).slice(0, 400),
     fields: { trace: o.traceField, error: o.errorField, ...(levelField && level !== 'any' ? { level: levelField } : {}) },
     ...(twins ? { twinTraces: twins } : {}),
     endpoints,

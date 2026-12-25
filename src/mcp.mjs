@@ -12,7 +12,7 @@ import { detectProject } from './setup/detect.mjs';
 import { SOURCES, ROUTE_SOURCES, recommendSource, promPreset, buildSteps, safeName } from './setup/plan.mjs';
 import { parseRoutes, routesToOpenApi } from './routes.mjs';
 import { loadSpec, literalSegments, specSegments } from './spec.mjs';
-import { specFromTraffic, EMPTY_SPEC } from './traffic.mjs';
+import { specFromTraffic, EMPTY_SPEC, TRAFFIC_MIN_SIBLINGS } from './traffic.mjs';
 import { parseSpecText } from './yaml.mjs';
 import { isIdSegment } from './template.mjs';
 import { stripUnsafe } from './textsafe.mjs';
@@ -195,7 +195,7 @@ async function loadInputs(cwd, a) {
   const words = a.words ?? 'hide';
   if (!['hide', 'fold', 'show'].includes(words)) throw new Error('words must be hide, fold or show');
   if (a.twins != null && !['on', 'off'].includes(a.twins)) throw new Error('twins must be on or off');
-  const f = foldWords(dailyRows, spec, { mode: words });
+  const f = foldWords(dailyRows, spec, { mode: words, ...(trafficOnly ? { minSiblings: TRAFFIC_MIN_SIBLINGS } : {}) });
   dailyRows = f.rows;
   if (trafficOnly) spec = specFromTraffic(dailyRows);
   const merged = new Map();
