@@ -264,7 +264,7 @@ test('cli report --json --data-only without a spec hides words by default; human
   assert.equal(a.status, 0, a.stderr);
   for (const s of slugs) assert.ok(!a.stdout.includes(s), s);
   assert.ok(a.stdout.includes('{word}'));
-  assert.match(JSON.parse(a.stdout).data.api.wordsNote, /different routes can merge/);
+  assert.match(JSON.parse(a.stdout).data.wordsNote, /different routes can merge.*--words fold/, 'top of data, as in MCP; CLI spelling');
   assert.match(a.stderr, /no --spec.*Words in paths are hidden as \{word\}.*--words fold if you agree/);
   const b = await run(['report', '--usage', 'u.csv', '--days', '7'], { cwd: dir });
   assert.ok(b.stdout.includes('north-bakery'), 'fold: 5 words < 20, kept for the human report');
@@ -288,12 +288,17 @@ test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths 
   const a = await run(['report', '--usage', 'u.csv', '--days', '7', '--out', 'rep'], { cwd: dir });
   assert.equal(a.status, 0, a.stderr);
   assert.ok(Date.now() - t < 3000, `CLI took ${Date.now() - t} ms`);
-  assert.match(a.stderr, /5000 endpoints from the usage table \(15000 more endpoints left out/);
+  assert.match(a.stderr, /5000 endpoints from the usage table \(15,000 endpoints \(45,000 requests\) left out/);
   const j = JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8'));
   assert.equal(j.api.omittedEndpoints, 15000);
   assert.equal(j.totals.operations, 5000);
   assert.equal(j.errorsBelow.length + j.serverErrors.length, 1, 'the endpoint with 5xx is kept');
-  assert.match(readFileSync(join(dir, 'rep', 'report.md'), 'utf8'), /15,000 more endpoints left out/);
+  assert.equal(j.api.omittedRequests, 45000);
+  assert.equal(j.totals.requests, 60000, 'the requests of the endpoints left out still count');
+  const md = readFileSync(join(dir, 'rep', 'report.md'), 'utf8');
+  assert.match(md, /- 60,000 requests in 20,000 method\+path pairs \(5,000 endpoints; 15,000 endpoints, 45,000 requests left out\)/);
+  assert.match(md, /15,000 endpoints \(45,000 requests\) left out/);
+  assert.match(a.stderr, /5000 endpoints; 15,000 endpoints \(45,000 requests\) left out \(traffic only, no spec\)/, 'terminal summary');
   t = Date.now();
   const hr = await run(['report', '--usage', 'h.csv', '--out', 'rep-h'], { cwd: dir });
   assert.equal(hr.status, 0, hr.stderr);
@@ -302,6 +307,8 @@ test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths 
   const res = await mcp(dir, [{ name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, words: 'fold' } }, { name: 'analyze_usage', arguments: { usage: 'h.csv', words: 'fold' } }]);
   assert.ok(Date.now() - t < 3000 * 2, `MCP took ${Date.now() - t} ms`);
   assert.equal(res[1].structuredContent.data.omittedEndpoints, 15000);
+  assert.equal(res[1].structuredContent.data.omittedRequests, 45000);
+  assert.equal(res[1].structuredContent.data.totals.requests, 60000);
   assert.ok(res[2].structuredContent.data.totals);
 });
 
@@ -324,8 +331,12 @@ test('Node check: 26 before 26.15.1 misses CVE-2026-143945; the note covers comm
   assert.equal(nodeSecurityStatus('24.24.0'), '');
   assert.equal(nodeSecurityStatus('22.24.0'), '');
   assert.equal(nodeSecurityStatus('25.9.0'), 'eol');
+  assert.equal(nodeSecurityStatus('26.15.1-rc.1'), 'old', 'a pre-release counts as old');
+  assert.equal(nodeSecurityStatus('v26.15.1'), '');
+  assert.equal(nodeSecurityStatus('20.0.0-nightly'), 'eol');
   for (const [c, s] of [['report'], ['convert'], ['spec', 'from-routes'], ['logging-probe', 'verify'], ['logging-probe', 'send'], ['fetch', 'kibana'], ['probe']]) assert.equal(wantsNodeNote(c, s), true, c);
-  for (const c of ['query', 'detect', 'init', undefined]) assert.equal(wantsNodeNote(c), false, String(c));
+  for (const c of ['coverage', 'query']) assert.equal(wantsNodeNote(c), true, c);
+  for (const c of ['detect', 'init', undefined]) assert.equal(wantsNodeNote(c), false, String(c));
 });
 
 test('report.md: a backslash in error texts cannot undo the escaping (no link from log text)', () => {
@@ -383,13 +394,14 @@ test('report.html: accessible names with counts, wrapping tabs, focusable scroll
   assert.doesNotMatch(css.match(/\.tabs\{[^}]*\}/)[0], /overflow-x/);
   assert.match(css, /th\.n\{text-align:right\}/);
   assert.match(css, /\.card p\{margin:0;padding:9px 13px\}/);
-  for (const s of ["c ? [el('span', { class: 'sr' }, ', '), el('span', { class: 'cnt '", "el('span', { class: 'k', style: 'display:block' }, k), el('span', { class: 'sr' }, ', ')", "scrollIntoView({ block: 'nearest', inline: 'nearest' })", "c.setAttribute('role', 'region')", "c.setAttribute('tabindex', '0')"]) assert.ok(html.includes(s), s);
+  for (const s of ["'aria-label': S[k] + ', ' + c[0]", "'aria-hidden': 'true' }, c[0])", "el('span', { class: 'k', style: 'display:block' }, k), el('span', { class: 'sr' }, ', ')", "scrollIntoView({ block: 'nearest', inline: 'nearest' })", "querySelectorAll('.tw')", "c.setAttribute('role', 'region')", "c.setAttribute('tabindex', '0')"]) assert.ok(html.includes(s), s);
+  assert.ok(!html.includes("class: 'cnt ' + c[1] }"), 'no "cnt " class with a trailing space');
 });
 
-test('report without a spec: summary counts pairs without noise; the traffic-only sentence is not repeated in the footer', () => {
+test('report without a spec: summary counts pairs like the spec report, noise set aside in the same sentence; the traffic-only sentence is not repeated in the footer', () => {
   const rows = parseUsage('method,path,calls,status\nGET,/api/a,100,200:100\nPOST,/api/a,50,201:50\nOPTIONS,/api/a,30,204:30\n');
   const r = classify(rows, specFromTraffic(rows), { days: 1 });
-  assert.match(toMarkdown(r), /- 180 requests in 2 method\+path pairs \(2 endpoints\) in 1 day; 1 rare; noise set aside: 1 pair\./);
+  assert.match(toMarkdown(r), /- 180 requests in 3 method\+path pairs \(2 endpoints; 1 noise pair, 30 requests set aside\) in 1 day; 1 rare\./);
   assert.ok(toHtml(r, {}).includes("(D.api.noSpec ? '' : ' ' + S.notVerdict)"));
 });
 

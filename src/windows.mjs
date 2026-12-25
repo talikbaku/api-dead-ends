@@ -38,8 +38,9 @@ export function computeWindows(rows, spec, opt = {}) {
   const all = windows.all;
   const idx = new Map(days.map((d, i) => [d, i]));
   const tw = twinsOn(spec, opt) ? twinPaths(spec) : undefined; // keys match the endpoints (PUT|PATCH twins)
+  const omitted = /** @type {Set<string> | undefined} */ (/** @type {any} */ (spec).omitted);
   for (const r of rows) {
-    if (!r.day) continue;
+    if (!r.day || (omitted?.size && omitted.has(`${r.method} ${r.path}`))) continue;
     const op = matchOp(spec.ops, r.method, r.path);
     const k = op ? opKey(op, tw) : `${r.method} ${r.path}`;
     const s = (series[k] ||= { calls: Array(days.length).fill(0), e5: Array(days.length).fill(0) });

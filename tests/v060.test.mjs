@@ -449,7 +449,8 @@ test('mcp analyze_usage without spec: traffic only; errorCount applies', async (
   const res = Object.fromEntries(out.map((m) => [m.id, m.result ?? { protocolError: m.error }]));
   const a = res[1].structuredContent.data;
   assert.equal(a.trafficOnly, true);
-  assert.equal(a.totals.shadow, 0);
+  for (const k of ['shadow', 'shadowRequests', 'deprecated_in_use', 'not_seen']) assert.equal(k in a.totals, false, `totals.${k} left out without a spec`);
+  assert.equal('note' in a, false, 'no not_seen note without a spec');
   for (const k of ['notSeen', 'shadow', 'deprecatedInUse', 'possiblyUndocumented']) assert.equal(k in a, false, `${k} left out, not empty`);
   assert.equal(a.serverErrors.length, 1);
   assert.ok(res[2].protocolError || res[2].isError, 'unknown argument refused');

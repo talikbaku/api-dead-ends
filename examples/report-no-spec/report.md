@@ -6,7 +6,7 @@
 - **5xx that look like a timeout** on POST `/api/v1/payments` (30–60 s): at least 80% of their 5xx took about the same time.
 - **2 recent spikes**: 5xx over the threshold in the last days and ≥ 3× the days before.
 - **1 endpoint with many client errors** (4xx other than 401/404 ≥ 10%).
-- 4,210,932 requests in 26 method+path pairs (26 endpoints) in 30 days, 2026-10-26 – 2026-11-24; 2 rare; noise set aside: 4 pairs.
+- 4,210,932 requests in 30 method+path pairs (26 endpoints; 4 noise pairs, 76,754 requests set aside) in 30 days, 2026-10-26 – 2026-11-24; 2 rare.
 
 > **Traffic only, no spec.** The endpoints come from the usage table itself, so this report shows errors, durations and changes, but cannot say which endpoints are undocumented or not called. Pass `--spec` (or build one with `spec from-routes`) for those.
 
@@ -42,11 +42,11 @@ Error records in the same traces as the 5xx responses (up to 300 traces per endp
 | payment provider: no response within {n} ms, giving up | 52 | 2026-11-24 14:06:12 | `{example-trace-1}` |
 | charge {token} failed: upstream connect error or disconnect/reset before headers | 13 | 2026-11-24 14:31:02 | `{example-trace-2}` |
 
-### GET `/api/v1/products` — 22 × 5xx
+### GET `/api/v1/products` — 23 × 5xx
 
 | Error (digits and IDs masked) | Records | First seen | Example trace |
 |---|---:|---|---|
-| search index replica {n} not ready, retry later | 22 | 2026-11-24 00:41:09 | `{example-trace-3}` |
+| search index replica {n} not ready, retry later | 23 | 2026-11-24 00:41:09 | `{example-trace-3}` |
 
 ## Recent spikes
 

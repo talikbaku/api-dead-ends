@@ -82,9 +82,18 @@ const out = [...acc.values()].sort((a, b) => ((a.hour || a.day) < (b.hour || b.d
 writeFileSync(EX + 'shop-usage-hourly.csv', toCsv(out));
 
 // error texts, as fetch kibana|victorialogs --errors writes them (masked, counts only, one example trace id)
-const pay5 = out.filter((r) => r.hour?.startsWith(TODAY) && r.method === 'POST' && r.path === '/api/v1/payments').reduce((a, r) => a + [...r.status].filter(([c]) => c >= '500').reduce((x, [, n]) => x + n, 0), 0);
+/** today's 5xx of one endpoint in the hourly table @param {string} method @param {string} path */
+const today5xx = (method, path) => out.filter((r) => r.hour?.startsWith(TODAY) && r.method === method && r.path === path).reduce((a, r) => a + [...r.status].filter(([c]) => c >= '500').reduce((x, [, n]) => x + n, 0), 0);
+const pay5 = today5xx('POST', '/api/v1/payments');
+const prod5 = today5xx('GET', '/api/v1/products');
 const minute = (/** @type {string} */ hm) => `${TODAY}T${hm}`;
-const payTimeline = [['14:06', 2], ['14:31', Math.round(pay5 * 0.58)], ['14:32', Math.round(pay5 * 0.3)], ['14:33', 3], ['14:52', 1]];
+// every number adds up: the timeline and the message counts sum to errors5xx (the 14:32 minute takes the rest)
+const pay31 = Math.round(pay5 * 0.58);
+const payTimeline = [['14:06', 2], ['14:31', pay31], ['14:32', pay5 - 2 - pay31 - 3 - 1], ['14:33', 3], ['14:52', 1]];
+const payTimeout = Math.round(pay5 * 0.8);
+/** spread n over the given minutes along the weights (integers, same total) @param {number} n @param {Array<[string, number]>} w */
+const spread = (n, w) => { const s = w.reduce((a, [, x]) => a + x, 0); const parts = w.map(([m, x]) => [m, Math.floor((n * x) / s)]); let rest = n - parts.reduce((a, [, x]) => a + Number(x), 0); for (let i = 0; rest > 0; i = (i + 1) % parts.length, rest--) parts[i][1] = Number(parts[i][1]) + 1; return parts; };
+const prodTimeline = spread(prod5, [['00:41', 1], ['03:12', 2], ['07:55', 3], ['11:20', 4], ['15:02', 5], ['19:44', 4], ['22:30', 3]]);
 const errors = {
   since: 'last 24 h',
   note: 'Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = 5xx records. Digits, UUIDs, e-mails and secret-looking values masked.',
@@ -93,13 +102,13 @@ const errors = {
   endpoints: [
     { method: 'POST', path: '/api/v1/payments', errors5xx: pay5, records5xx: pay5, traces: Math.min(pay5, 300),
       messages: [
-        { text: 'payment provider: no response within {n} ms, giving up', count: Math.round(pay5 * 0.8), firstSeen: `${TODAY}T14:06:12.000Z`, trace: '{example-trace-1}' },
-        { text: 'charge {token} failed: upstream connect error or disconnect/reset before headers', count: Math.round(pay5 * 0.2), firstSeen: `${TODAY}T14:31:02.000Z`, trace: '{example-trace-2}' },
+        { text: 'payment provider: no response within {n} ms, giving up', count: payTimeout, firstSeen: `${TODAY}T14:06:12.000Z`, trace: '{example-trace-1}' },
+        { text: 'charge {token} failed: upstream connect error or disconnect/reset before headers', count: pay5 - payTimeout, firstSeen: `${TODAY}T14:31:02.000Z`, trace: '{example-trace-2}' },
       ],
       timeline: { stepMinutes: 1, points: payTimeline.map(([hm, n]) => [minute(String(hm)), n]).filter(([, n]) => Number(n) > 0) } },
-    { method: 'GET', path: '/api/v1/products', errors5xx: 22, records5xx: 22, traces: 22,
-      messages: [{ text: 'search index replica {n} not ready, retry later', count: 22, firstSeen: `${TODAY}T00:41:09.000Z`, trace: '{example-trace-3}' }],
-      timeline: { stepMinutes: 1, points: [['00:41', 1], ['03:12', 2], ['07:55', 3], ['11:20', 4], ['15:02', 5], ['19:44', 4], ['22:30', 3]].map(([hm, n]) => [minute(String(hm)), n]) } },
+    { method: 'GET', path: '/api/v1/products', errors5xx: prod5, records5xx: prod5, traces: prod5,
+      messages: [{ text: 'search index replica {n} not ready, retry later', count: prod5, firstSeen: `${TODAY}T00:41:09.000Z`, trace: '{example-trace-3}' }],
+      timeline: { stepMinutes: 1, points: prodTimeline.map(([hm, n]) => [minute(String(hm)), n]).filter(([, n]) => Number(n) > 0) } },
   ],
 };
 writeFileSync(EX + 'shop-errors.json', JSON.stringify(errors, null, 2) + '\n');

@@ -44,11 +44,11 @@ Error records in the same traces as the 5xx responses (up to 300 traces per endp
 | payment provider: no response within {n} ms, giving up | 52 | 2026-11-24 14:06:12 | `{example-trace-1}` |
 | charge {token} failed: upstream connect error or disconnect/reset before headers | 13 | 2026-11-24 14:31:02 | `{example-trace-2}` |
 
-### GET `/products` (logged as `/api/v1/products`) — 22 × 5xx
+### GET `/products` (logged as `/api/v1/products`) — 23 × 5xx
 
 | Error (digits and IDs masked) | Records | First seen | Example trace |
 |---|---:|---|---|
-| search index replica {n} not ready, retry later | 22 | 2026-11-24 00:41:09 | `{example-trace-3}` |
+| search index replica {n} not ready, retry later | 23 | 2026-11-24 00:41:09 | `{example-trace-3}` |
 
 ## Recent spikes
 

@@ -214,7 +214,16 @@ test('cli: the Node security note is shown for network commands and for commands
   assert.match(rep.stderr, /Node 26\.15\.0 misses Node\.js security fixes.*CVE-2026-143945.*26\.15\.1/);
   assert.match(runEnv({ cwd: dir, env }, 'convert', 'csv', 'u.csv').stderr, /misses Node\.js security fixes/);
   assert.match(runEnv({ cwd: dir, env }, 'fetch', 'victorialogs').stderr, /misses Node\.js security fixes/);
-  assert.doesNotMatch(runEnv({ cwd: dir, env }, 'query', 'elasticsearch').stderr, /misses Node/, 'no file, no network');
+  // query (--response files) and coverage parse files too: the note is always shown there
+  assert.match(runEnv({ cwd: dir, env }, 'query', 'elasticsearch').stderr, /misses Node\.js security fixes/);
+  assert.match(runEnv({ cwd: dir, env }, 'coverage').stderr, /misses Node\.js security fixes/);
+  assert.doesNotMatch(runEnv({ cwd: dir, env }, 'detect').stderr, /misses Node/, 'no file parsed, no network');
+  // API_DEAD_ENDS_NODE_VERSION: only a plain x.y.z is taken; anything else is ignored (the real Node decides)
+  const real = { ...env }; delete real.API_DEAD_ENDS_NODE_VERSION;
+  const base = runEnv({ cwd: dir, env: real }, 'convert', 'csv', 'u.csv').stderr.split('\n')[0];
+  for (const bad of ['26.15.0; rm -rf', '26.15.0\u001b[2J', 'latest', '26.15']) {
+    assert.equal(runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NODE_VERSION: bad } }, 'convert', 'csv', 'u.csv').stderr.split('\n')[0], base, JSON.stringify(bad));
+  }
   assert.doesNotMatch(runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NODE_VERSION: '26.15.1' } }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--json').stderr, /misses Node|end-of-life/);
   assert.doesNotMatch(runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--json').stderr, /misses Node/);
 });

@@ -19,6 +19,9 @@ const STR = {
   requests: 'Requests', operations: 'Operations in spec', wordOnParam: 'possibly a separate route', risky: 'debug/admin path answering 2xx — check auth',
   over: 'over threshold', below: 'below threshold', overCount: 'over by count', took: '5xx took', timeout: 'looks like a timeout', undoc: 'not in the spec', total: 'total', peak: 'peak', last: 'last',
   noSpec: 'traffic only, no spec', noSpecNote: 'Traffic only, no spec: the endpoints come from the usage table, so undocumented and not-called endpoints are not shown. Pass --spec for those.',
+  wordsHidden: 'Path words are hidden, so different routes may be merged (/api/orders and /api/carts both become /api/{word}); pass a spec or --words fold to keep them apart.',
+  wordsHiddenMcp: 'Path words are hidden, so different routes may be merged (/api/orders and /api/carts both become /api/{word}); pass a spec or words "fold" to keep them apart.',
+  leftOut: 'left out', endpoints: 'endpoints', leftOutNote: 'kept: endpoints with 5xx first, then new ones (seen only on the last day), then the busiest; the requests of the others count in the totals.',
   firstJump: 'First hour with a jump', shape: 'Shape', burst: 'burst in one hour, not a trend',
   hourNote: 'Hours are the finest step of an hourly table: a burst of a few seconds shows as a jump in its hour. Burst = at least 80% of today\'s 5xx in one hour and the next hour quiet again. Minutes come from the error texts (--errors), when given.',
   doubled: 'Two records per failed request? In the last hour before the export, 5xx records outnumbered distinct trace ids: 5xx counts in the usage table may be about doubled. Fetch again with --access-filter so each request is counted once.',
@@ -28,7 +31,7 @@ const STR = {
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
- * @param {{ win?: ReturnType<typeof import('./windows.mjs').computeWindows> | null, spikes?: any[], toolVersion?: string, duplicates?: any, probe?: any, changes?: any, errors?: any, tz?: string, e2e?: any, excludedToday?: string|null }} [extra]
+ * @param {{ win?: ReturnType<typeof import('./windows.mjs').computeWindows> | null, spikes?: any[], toolVersion?: string, duplicates?: any, probe?: any, changes?: any, errors?: any, tz?: string, e2e?: any, excludedToday?: string|null, words?: string, surface?: 'cli'|'mcp' }} [extra]
  */
 export function toHtml(r, extra = {}) {
   const win = extra.win || null;
@@ -42,7 +45,10 @@ export function toHtml(r, extra = {}) {
   });
   const data = {
     s: STR,
-    api: { title: r.api.title, version: r.api.version, noSpec: !!(/** @type {any} */ (r.api).trafficOnly) },
+    api: { title: r.api.title, version: r.api.version, noSpec: !!(/** @type {any} */ (r.api).trafficOnly),
+      // endpoints over the no-spec cap, the words mode and who wrote the page (CLI or MCP: how the way out is spelled)
+      omittedEndpoints: Number(/** @type {any} */ (r.api).omittedEndpoints) || 0, omittedRequests: Number(/** @type {any} */ (r.api).omittedRequests) || 0,
+      words: /** @type {any} */ (r.api).words ?? extra.words ?? '', surface: extra.surface || 'cli' },
     tool: extra.toolVersion || '',
     windows: win ? Object.fromEntries(Object.entries(win.windows).map(([k, x]) => [k, pack(x)])) : { all: pack(r) },
     days: win?.days || [],
@@ -97,11 +103,12 @@ h1{font-size:1.1875rem;margin:0}.sub{color:var(--muted);font-size:0.78125rem}.se
 .tabs button.on{color:var(--ink);border-color:var(--ink);font-weight:600}.cnt{font-size:0.6875rem;padding:1px 6px;border-radius:999px;background:var(--gray-s);margin-left:5px}.cnt.bad{background:var(--bad-s);color:var(--bad)}.cnt.warn{background:var(--warn-s);color:var(--warn)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px 13px;cursor:pointer;font:inherit;color:inherit;text-align:left;width:100%}
 .tile .k{font-size:0.75rem;color:var(--muted)}.tile .v{font-size:1.4375rem;font-weight:650}.tile.bad .v{color:var(--bad)}.tile.warn .v{color:var(--warn)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:14px;overflow:auto}.card h2{font-size:0.875rem;margin:0;padding:11px 13px;border-bottom:1px solid var(--line)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:14px}.tw{overflow-x:auto;border-radius:0 0 10px 10px}.card h2{font-size:0.875rem;margin:0;padding:11px 13px;border-bottom:1px solid var(--line)}
 .desc{padding:9px 13px;color:var(--muted);font-size:0.8125rem;border-bottom:1px solid var(--line)}table{width:100%;border-collapse:collapse}
 th{font-size:0.71875rem;text-transform:uppercase;letter-spacing:.03em;color:var(--faint);text-align:left;font-weight:600;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:middle}tr:last-child td{border-bottom:0}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}th.n{text-align:right}.card p{margin:0;padding:9px 13px}
-.ep{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.78125rem;word-break:break-all}.m{font-size:0.6875rem;font-weight:700;color:var(--muted);white-space:nowrap}
+.ep{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.78125rem;overflow-wrap:break-word}.nw{white-space:nowrap}
+.msg{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.78rem;overflow-wrap:anywhere;min-width:14rem}.m{font-size:0.6875rem;font-weight:700;color:var(--muted);white-space:nowrap}
 .badge{font-size:0.71875rem;padding:2px 7px;border-radius:6px;white-space:nowrap}.b-bad{background:var(--bad-s);color:var(--bad)}.b-warn{background:var(--warn-s);color:var(--warn)}.b-gray{background:var(--gray-s);color:var(--muted)}
 .empty{padding:14px 13px;color:var(--muted)}.small{font-size:0.75rem;color:var(--muted)}footer{color:var(--faint);font-size:0.75rem;margin-top:20px}svg{display:block}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}.lnk{border:0;background:none;padding:0;font:inherit;font-size:0.75rem;color:var(--acc);cursor:pointer;text-align:left;text-decoration:underline}
@@ -135,7 +142,9 @@ function spark(key, field, color) {
     r.setAttribute('fill', color); if (i < arr.length - lens) { r.setAttribute('opacity', '0.3'); r.setAttribute('class', 'out'); } svg.append(r); });
   return svg;
 }
-const epCell = (m, p, u) => el('td', {}, el('span', { class: 'm' }, m), ' ', el('span', { class: 'ep' }, p), u ? [' ', el('span', { class: 'badge b-warn' }, S.undoc)] : null);
+// a path breaks after a "/" on a narrow screen (an empty <wbr> element, never markup from the data), not inside a word
+const pathEl = (p) => el('span', { class: 'ep' }, String(p).split('/').flatMap((x, i, a) => i < a.length - 1 ? [x + '/', el('wbr', {})] : [x]));
+const epCell = (m, p, u) => el('td', {}, el('span', { class: 'm' }, m), ' ', pathEl(p), u ? [' ', el('span', { class: 'badge b-warn' }, S.undoc)] : null);
 const measured = (t, e5) => t && e5 > 0 && t.n < 0.9 * e5 ? ' (' + fmt(t.n) + ' ' + S.of + ' ' + fmt(e5) + ' ' + S.measured + ')' : '';
 const took = (t, e5) => !t ? '' : t.timeout ? [t.range + measured(t, e5) + ' ', el('span', { class: 'badge b-bad' }, S.timeout + ' (' + Math.round(t.topShare * 100) + '% ' + t.top + ')')] : t.range + measured(t, e5);
 function table(head, rows) {
@@ -144,7 +153,8 @@ function table(head, rows) {
   const num = (i) => rows[0] && rows[0].children[i] && rows[0].children[i].classList.contains('n');
   return el('table', {}, el('thead', {}, el('tr', {}, head.map((h, i) => el('th', num(i) ? { scope: 'col', class: 'n' } : { scope: 'col' }, h)))), el('tbody', {}, rows));
 }
-const card = (title, desc, body) => { if (body && body.tagName === 'TABLE') body.prepend(el('caption', { class: 'sr' }, title)); return el('div', { class: 'card' }, el('h2', {}, title), desc ? el('div', { class: 'desc' }, desc) : null, body); };
+// a wide table scrolls inside its own wrapper, so the card heading and description stay in place
+const card = (title, desc, body) => { if (body && body.tagName === 'TABLE') { body.prepend(el('caption', { class: 'sr' }, title)); body = el('div', { class: 'tw', 'data-name': title }, body); } return el('div', { class: 'card' }, el('h2', {}, title), desc ? el('div', { class: 'desc' }, desc) : null, body); };
 function lists() {
   const w = W(), E = w.endpoints;
   const e5 = [...E, ...w.shadow.filter((e) => e.e5 > 0).map((e) => ({ ...e, u: 1 }))].filter((e) => e.e5 > 0).sort((a, b) => b.e5 - a.e5);
@@ -173,10 +183,10 @@ const rps = (x) => x >= 10 ? x.toFixed(0) : x >= 1 ? x.toFixed(1) : x >= 0.01 ? 
 const chg = (a, b) => b ? (a >= b ? '+' : '') + ((a / b - 1) * 100).toFixed(0) + '%' : 'new';
 function view(l) {
   if (st.tab === 'changes' && D.changes) { const c = D.changes;
-    return [card(S.changes, c.note, table(['Hour', 'Requests', 'Before (avg)', 'Change', '5xx', '5xx before'], c.perHour.map((x) => el('tr', {}, el('td', {}, hl(x.hour)), el('td', { class: 'n' }, fmt(x.calls)), el('td', { class: 'n' }, fmt(Math.round(x.callsBefore))), el('td', { class: 'n' }, chg(x.calls, x.callsBefore)), el('td', { class: 'n' }, x.e5 >= 10 && x.e5 >= 5 * x.e5Before + 5 ? el('b', { style: 'color:var(--bad)' }, fmt(x.e5)) : fmt(x.e5)), el('td', { class: 'n' }, fmt(Math.round(x.e5Before))))))),
+    return [card(S.changes, c.note, table(['Hour', 'Requests', 'Before (avg)', 'Change', '5xx', '5xx before'], c.perHour.map((x) => el('tr', {}, el('td', { class: 'nw' }, hl(x.hour)), el('td', { class: 'n' }, fmt(x.calls)), el('td', { class: 'n' }, fmt(Math.round(x.callsBefore))), el('td', { class: 'n' }, chg(x.calls, x.callsBefore)), el('td', { class: 'n' }, x.e5 >= 10 && x.e5 >= 5 * x.e5Before + 5 ? el('b', { style: 'color:var(--bad)' }, fmt(x.e5)) : fmt(x.e5)), el('td', { class: 'n' }, fmt(Math.round(x.e5Before))))))),
       ...(c.load ? [card('Load', 'Busiest full hour today vs the same hours before (average).', el('p', {}, 'Peak ' + rps(c.load.peakRps) + ' req/s at ' + hl(c.load.peakHour) + ' — before: ' + rps(c.load.peakRpsBefore) + ' req/s at ' + hl(c.load.peakHourBefore)))] : []),
       ...(c.loadAndErrors && c.loadAndErrors.length ? [card('Calls and 5xx up together', 'More calls on an endpoint that now fails: retries, a client loop or an exhausted pool are common causes.', table([S.path, 'Calls', '5xx today', 'Before', 'Peak req/s'], c.loadAndErrors.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, chg(x.calls, x.callsBefore)), el('td', { class: 'n' }, el('b', {}, fmt(x.e5))), el('td', { class: 'n' }, fmt(Math.round(x.e5Before))), el('td', { class: 'n' }, rps(x.peakRps))))))] : []),
-      card('5xx up today', S.hourNote, table([S.path, '5xx today', 'Before', S.firstJump, S.shape, 'Calls'], c.errorsUp.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, el('b', {}, fmt(x.e5))), el('td', { class: 'n' }, fmt(Math.round(x.e5Before))), el('td', {}, x.firstErrorHour == null ? '—' : hl(x.firstErrorHour)),
+      card('5xx up today', S.hourNote, table([S.path, '5xx today', 'Before', S.firstJump, S.shape, 'Calls'], c.errorsUp.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, el('b', {}, fmt(x.e5))), el('td', { class: 'n' }, fmt(Math.round(x.e5Before))), el('td', { class: 'nw' }, x.firstErrorHour == null ? '—' : hl(x.firstErrorHour)),
         el('td', { class: 'small' }, x.burst ? [el('span', { class: 'badge b-warn' }, S.burst), ' ' + hl(x.burstHour)] : null, x.burst && x.minutes ? el('br', {}) : null, x.minutes || (x.burst ? null : '—')), el('td', { class: 'n' }, chg(x.calls, x.callsBefore)))))),
       ...(c.clientErrorsUp && c.clientErrorsUp.length ? [card('4xx up today', null, table([S.path, '4xx today', 'Before'], c.clientErrorsUp.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, fmt(x.e4)), el('td', { class: 'n' }, fmt(Math.round(x.e4Before)))))))] : []),
       card('Traffic changes', null, table([S.path, 'Today', 'Before', 'Change'], [...c.callsUp.slice(0, 15), ...c.callsDown.slice(0, 15), ...c.appeared.slice(0, 10), ...c.vanished.slice(0, 10)].map((x) => el('tr', {}, epCell(x.method, x.path), el('td', { class: 'n' }, fmt(x.calls)), el('td', { class: 'n' }, fmt(Math.round(x.callsBefore))), el('td', { class: 'n' }, x.calls === 0 ? 'gone' : chg(x.calls, x.callsBefore))))))]; }
@@ -187,7 +197,7 @@ function view(l) {
       card(S.e2eNever, null, table([S.path, S.calls], rows(e.neverCalled, false))),
       e.statusUnknown.length ? card(S.e2eUnknown, null, table([S.path, S.calls, S.statuses], rows(e.statusUnknown, true))) : null,
       card(S.e2eCovered, null, table([S.path, S.calls, S.statuses], rows(e.covered, true)))]; }
-  if (st.tab === 'errorTexts' && D.errors && Array.isArray(D.errors.endpoints)) return [el('div', { class: 'desc' }, D.errors.note || ''), D.errors.doubleRecords && D.errors.doubleRecords.doubled ? el('div', { class: 'card' }, el('div', { class: 'desc' }, el('span', { class: 'badge b-warn' }, 'Warning'), ' ' + S.doubled + ' (' + fmt(D.errors.doubleRecords.records5xx) + ' records, ' + fmt(D.errors.doubleRecords.traces) + ' trace ids)')) : null, ...D.errors.endpoints.map((e) => card(e.method + ' ' + (e.op || e.path) + (e.op && e.op !== e.path ? ' (' + S.loggedAs + ' ' + e.path + ')' : '') + ' — ' + fmt(e.errors5xx) + ' × 5xx', e.peak || null, table(['Error', 'Records', 'First seen', 'Example trace'], (e.messages || []).map((m) => el('tr', {}, el('td', { class: 'ep' }, m.text), el('td', { class: 'n' }, fmt(m.count)), el('td', { class: 'small' }, String(m.firstSeen || '').slice(0, 19).replace('T', ' ')), el('td', { class: 'ep' }, m.trace || ''))))))];
+  if (st.tab === 'errorTexts' && D.errors && Array.isArray(D.errors.endpoints)) return [el('div', { class: 'desc' }, D.errors.note || ''), D.errors.doubleRecords && D.errors.doubleRecords.doubled ? el('div', { class: 'card' }, el('div', { class: 'desc' }, el('span', { class: 'badge b-warn' }, 'Warning'), ' ' + S.doubled + ' (' + fmt(D.errors.doubleRecords.records5xx) + ' records, ' + fmt(D.errors.doubleRecords.traces) + ' trace ids)')) : null, ...D.errors.endpoints.map((e) => card(e.method + ' ' + (e.op || e.path) + (e.op && e.op !== e.path ? ' (' + S.loggedAs + ' ' + e.path + ')' : '') + ' — ' + fmt(e.errors5xx) + ' × 5xx', e.peak || null, table(['Error', 'Records', 'First seen', 'Example trace'], (e.messages || []).map((m) => el('tr', {}, el('td', { class: 'msg' }, m.text), el('td', { class: 'n' }, fmt(m.count)), el('td', { class: 'small nw' }, String(m.firstSeen || '').slice(0, 19).replace('T', ' ')), el('td', { class: 'msg' }, m.trace || ''))))))];
   const w = l.w, t = w.totals;
   if (st.tab === 'overview') {
     // the name reads "Server errors, 5": a hidden comma between the label and the number (no aria-label, so the visible text stays the name)
@@ -198,7 +208,8 @@ function view(l) {
       tile(S.e4, String(w.clientErrors.length), w.clientErrors.length ? 'warn' : '', 'e4'), D.api.noSpec ? null : tile(S.shadow, String(t.shadow), t.shadow ? 'warn' : '', 'shadow'),
       D.api.noSpec ? null : tile(S.notSeen, String(t.not_seen), '', 'notSeen'), D.api.noSpec ? null : tile(S.dep, String(t.deprecated_in_use), '', 'dep')),
       card('Look at first', null, table([S.path, 'Why'], top(l).map(([m, p, why, go]) => el('tr', { style: 'cursor:pointer', onclick: (ev) => { if (ev.target.closest('button')) return; st.tab = go; render('tab'); } }, epCell(m, p), el('td', { class: 'small' }, el('button', { type: 'button', class: 'lnk', onclick: () => { st.tab = go; render('tab'); } }, why)))))),
-      D.api.noSpec ? el('div', { class: 'card' }, el('div', { class: 'desc' }, S.noSpecNote))
+      D.api.noSpec ? el('div', { class: 'card' }, el('div', { class: 'desc' }, S.noSpecNote + (D.api.words === 'hide' ? ' ' + (D.api.surface === 'mcp' ? S.wordsHiddenMcp : S.wordsHidden) : '')),
+        D.api.omittedEndpoints ? el('div', { class: 'desc' }, el('span', { class: 'badge b-warn' }, fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(D.api.omittedRequests) + ' ' + S.requests.toLowerCase() + ') ' + S.leftOut), ' ' + fmt(t.operations) + ' ' + S.leftOutNote) : null)
         : card(S.notSeen, S.notVerdict, el('div', { class: 'desc' }, S.confidence + ': ' + w.window.confidence + ' · ' + S.window + ': ' + (w.window.days ?? '?') + ' ' + S.days + ' · ' + S.operations + ': ' + t.operations))];
   }
   if (st.tab === 'spikes') return card(S.spikes, S.spikeNote, table([S.path, S.window, '5xx', S.share, 'Days before'], D.spikes.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', {}, x.window + ' ' + (x.window === 1 ? S.day : S.days)), el('td', { class: 'n' }, fmt(x.errors5xx)), el('td', { class: 'n' }, pct(x.errors5xx, x.calls)), el('td', { class: 'n' }, (x.wholeShare * 100).toFixed(2) + '%')))));
@@ -210,21 +221,21 @@ function view(l) {
   if (st.tab === 'shadow') return [card(S.shadow, null, table([S.path, S.calls, S.note, S.statuses], w.shadow.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', { class: 'n' }, fmt(e.n)),
       el('td', {}, /(^|\\/)(debug|actuator|admin|internal|metrics|env|config|swagger|api-docs|heapdump|pprof|vars)(\\/|$|\\.)/i.test(e.p) && sumSt(e.st, (c) => c >= 200 && c < 300) ? el('span', { class: 'badge b-bad' }, S.risky) : el('span', { class: 'small' }, e.k === 'method_not_in_spec' ? 'path exists, method does not' : 'path not in spec')),
       el('td', { class: 'small' }, stTxt(e.st)))))),
-    w.ambiguous.length ? card(S.wordOnParam, 'A word landed on a spec parameter and was counted into that operation.', table([S.path, 'Counted as', S.calls, S.values], w.ambiguous.map((a) => el('tr', {}, epCell(a.m, a.p), el('td', { class: 'ep' }, a.to), el('td', { class: 'n' }, fmt(a.n)), el('td', { class: 'n' }, fmt(a.v)))))) : null];
+    w.ambiguous.length ? card(S.wordOnParam, 'A word landed on a spec parameter and was counted into that operation.', table([S.path, 'Counted as', S.calls, S.values], w.ambiguous.map((a) => el('tr', {}, epCell(a.m, a.p), el('td', {}, pathEl(a.to)), el('td', { class: 'n' }, fmt(a.n)), el('td', { class: 'n' }, fmt(a.v)))))) : null];
   if (st.tab === 'notSeen') return card(S.notSeen, S.notVerdict, table([S.path, S.perDay, S.note], l.notSeen.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', {}, spark(e.m + ' ' + e.p, 'calls', 'var(--acc)')), el('td', { class: 'small' }, e.ph ? S.periodic : '')))));
   if (st.tab === 'rare') return card(S.rare, 'Fewer than ' + w.thresholds.rare + ' calls in this window.', table([S.path, S.calls, S.lastSeen, S.perDay], l.rare.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', { class: 'n' }, fmt(e.n)), el('td', { class: 'small' }, (e.ls || '').slice(0, 10)), el('td', {}, spark(e.m + ' ' + e.p, 'calls', 'var(--acc)'))))));
   if (st.tab === 'dep') return card(S.dep, null, table([S.path, S.calls, S.lastSeen, S.perDay], l.dep.map((e) => el('tr', {}, epCell(e.m, e.p), el('td', { class: 'n' }, fmt(e.n)), el('td', { class: 'small' }, (e.ls || '').slice(0, 10)), el('td', {}, spark(e.m + ' ' + e.p, 'calls', 'var(--acc)'))))));
   if (st.tab === 'dup' && D.duplicates) return card(S.dup, D.duplicates.note, table([S.path, 'Repeats', S.share, 'Within', S.note], D.duplicates.rows.map((d) => el('tr', {}, epCell(d.method, d.path), el('td', { class: 'n' }, fmt(d.repeats)), el('td', { class: 'n' }, pct(d.repeats, d.calls)), el('td', { class: 'n' }, d.withinSeconds + ' s'), el('td', { class: 'small' }, d.note || '')))));
-  if (st.tab === 'probe' && D.probe) return card(S.probe, D.probe.note, table(['Page', S.path, 'Status', 'ms', 'Per load', S.note], D.probe.rows.map((x) => el('tr', {}, el('td', { class: 'ep' }, x.page), epCell(x.method, x.path), el('td', {}, el('span', { class: 'badge ' + (x.status >= 400 || !x.status ? 'b-bad' : 'b-gray') }, x.status || 'failed')), el('td', { class: 'n' }, x.ms == null ? '—' : fmt(x.ms)), el('td', { class: 'n' }, x.perLoad > 1 ? el('b', {}, '×' + x.perLoad) : String(x.perLoad)), el('td', { class: 'small' }, x.problem || '')))));
+  if (st.tab === 'probe' && D.probe) return card(S.probe, D.probe.note, table(['Page', S.path, 'Status', 'ms', 'Per load', S.note], D.probe.rows.map((x) => el('tr', {}, el('td', {}, pathEl(x.page)), epCell(x.method, x.path), el('td', {}, el('span', { class: 'badge ' + (x.status >= 400 || !x.status ? 'b-bad' : 'b-gray') }, x.status || 'failed')), el('td', { class: 'n' }, x.ms == null ? '—' : fmt(x.ms)), el('td', { class: 'n' }, x.perLoad > 1 ? el('b', {}, '×' + x.perLoad) : String(x.perLoad)), el('td', { class: 'small' }, x.problem || '')))));
   return card(S.used, null, table([S.path, S.calls, '5xx', S.perDay, S.statuses], l.E.filter((e) => e.c === 'used').sort((a, b) => b.n - a.n).map((e) => el('tr', {}, epCell(e.m, e.p), el('td', { class: 'n' }, fmt(e.n)), el('td', { class: 'n' }, fmt(e.e5)), el('td', {}, spark(e.m + ' ' + e.p, 'calls', 'var(--acc)')), el('td', { class: 'small' }, stTxt(e.st))))));
 }
 function render(focus) {
   const l = lists();
   document.getElementById('title').textContent = D.api.noSpec ? 'API report · ' + S.noSpec : D.api.title + (D.api.version ? ' · v' + D.api.version : '');
   document.title = (D.api.noSpec ? S.noSpec : D.api.title) + ' — API report';
-  document.getElementById('sub').textContent = (W().window.from || '').slice(0, 10) + ' – ' + (W().window.to || '').slice(0, 10) + ' · ' + fmt(W().totals.requests) + ' ' + S.requests.toLowerCase() + (D.excludedToday ? ' · ' + D.excludedToday + ': ' + S.excluded : '');
+  document.getElementById('sub').textContent = (W().window.from || '').slice(0, 10) + ' – ' + (W().window.to || '').slice(0, 10) + ' · ' + fmt(W().totals.requests) + ' ' + S.requests.toLowerCase() + (D.api.omittedEndpoints ? ' · ' + fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(D.api.omittedRequests) + ' ' + S.requests.toLowerCase() + ') ' + S.leftOut : '') + (D.excludedToday ? ' · ' + D.excludedToday + ': ' + S.excluded : '');
   const seg = document.getElementById('seg'); seg.replaceChildren(...(keys.length > 1 ? keys.map((k) => el('button', { type: 'button', class: st.win === k ? 'on' : '', 'aria-pressed': String(st.win === k), 'data-k': k, onclick: () => { st.win = k; render('win'); } }, k === 'all' ? S.all : k + ' ' + (k === '1' ? S.day : S.days))) : []));
-  const tabs = document.getElementById('tabs'); tabs.replaceChildren(...TABS.map(([k, f]) => { const c = f(l); if (c === null && k !== 'overview') return null; const on = st.tab === k; return el('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': String(on), 'aria-controls': 'main', tabindex: on ? '0' : '-1', class: on ? 'on' : '', onclick: () => { st.tab = k; render('tab'); } }, S[k], c ? [el('span', { class: 'sr' }, ', '), el('span', { class: 'cnt ' + c[1] }, c[0])] : null); }).filter(Boolean));
+  const tabs = document.getElementById('tabs'); tabs.replaceChildren(...TABS.map(([k, f]) => { const c = f(l); if (c === null && k !== 'overview') return null; const on = st.tab === k; return el('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': String(on), 'aria-controls': 'main', tabindex: on ? '0' : '-1', class: on ? 'on' : '', onclick: () => { st.tab = k; render('tab'); }, ...(c ? { 'aria-label': S[k] + ', ' + c[0] } : {}) }, S[k], c ? el('span', { class: c[1] ? 'cnt ' + c[1] : 'cnt', 'aria-hidden': 'true' }, c[0]) : null); }).filter(Boolean));
   const main = document.getElementById('main'); main.setAttribute('aria-labelledby', 'tab-' + st.tab);
   main.replaceChildren(...[view(l)].flat().filter(Boolean));
   if (focus === 'tab') { const t = document.getElementById('tab-' + st.tab); if (t) { t.focus(); t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }
@@ -232,12 +243,11 @@ function render(focus) {
   document.getElementById('foot').textContent = S.generated + (D.tool ? ' ' + D.tool : '') + '.' + (D.api.noSpec ? '' : ' ' + S.notVerdict); // without a spec the overview says it once
   scrollable();
 }
-// A card that scrolls (a wide table on a phone) must be reachable by keyboard: a named, focusable region.
+// A table wrapper that scrolls (a wide table on a phone) must be reachable by keyboard: a named, focusable region.
 function scrollable() {
-  for (const c of document.querySelectorAll('.card')) {
-    if (c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 1) {
-      const name = c.querySelector('caption, h2');
-      c.setAttribute('tabindex', '0'); c.setAttribute('role', 'region'); c.setAttribute('aria-label', name ? name.textContent : S.note);
+  for (const c of document.querySelectorAll('.tw')) {
+    if (c.scrollWidth > c.clientWidth || c.scrollHeight > c.clientHeight) { // even 1 px (a sub-pixel table width) scrolls
+      c.setAttribute('tabindex', '0'); c.setAttribute('role', 'region'); c.setAttribute('aria-label', c.getAttribute('data-name') || S.note);
     } else for (const a of ['tabindex', 'role', 'aria-label']) c.removeAttribute(a);
   }
 }

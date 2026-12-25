@@ -82,6 +82,9 @@ export function classify(rows, spec, opt = {}) {
   /** @type {Array<UsageRow & { kind: string }>} */
   const noise = [];
   let total = 0;
+  // Endpoints a traffic-only spec left out (the 5,000 cap): their requests count in the totals, nothing else.
+  const omitted = /** @type {Set<string> | undefined} */ (/** @type {any} */ (spec).omitted);
+  let omittedRequests = 0;
   /** @type {Map<string, { op: Operation, values: Map<string, number> }>} */
   const lits = new Map();
 
@@ -89,6 +92,7 @@ export function classify(rows, spec, opt = {}) {
   const matched = [];
   for (const r of rows) {
     total += r.calls;
+    if (omitted?.size && omitted.has(`${r.method} ${r.path}`)) { omittedRequests += r.calls; continue; }
     const o = matchOp(spec.ops, r.method, r.path);
     if (o) {
       noteLiteralOnParam(lits, o, r, spec.base);
@@ -222,7 +226,7 @@ export function classify(rows, spec, opt = {}) {
 
   return {
     api: { title: spec.title, version: spec.version, base: spec.base, ...(/** @type {any} */ (spec).trafficOnly ? { trafficOnly: true } : {}),
-      ...(/** @type {any} */ (spec).omitted?.size ? { omittedEndpoints: /** @type {any} */ (spec).omitted.size } : {}) },
+      ...(omitted?.size ? { omittedEndpoints: omitted.size, omittedRequests } : {}), ...(opt.words ? { words: opt.words } : {}) },
     window: { days, from: minOf(rows, 'first_seen'), to: maxOf(rows, 'last_seen'), confidence },
     totals: {
       operations: endpoints.length,

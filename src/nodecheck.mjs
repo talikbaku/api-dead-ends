@@ -7,11 +7,14 @@ export const NODE_SECURE = '22.24.0 / 24.24.0 / 26.15.1';
  * Whether this Node lacks published security fixes: 'eol' (no fixes any more: < 22, 23, 25), 'old' (a supported
  * line below its latest security release, e.g. the Brotli fix CVE-2026-111497 in 22.23.4 / 24.22.1 / 26.12.1 and
  * the November and December 2026 releases, and CVE-2026-143945, JSON.parse memory corruption, fixed in 26.15.1),
- * or '' (up to date).
+ * or '' (up to date). A pre-release (26.15.1-rc.1) or a version that cannot be read counts as 'old': it may lack
+ * the fixes of the release it leads up to.
  * @param {string} [v] @returns {'eol' | 'old' | ''}
  */
 export function nodeSecurityStatus(v = process.versions.node) {
-  const [a, b = 0, c = 0] = v.replace(/^v/, '').split('.').map(Number);
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v));
+  if (!m) { const a = Number(/^v?(\d+)/.exec(String(v))?.[1]); return Number.isFinite(a) && (a < 22 || a === 23 || a === 25) ? 'eol' : 'old'; }
+  const [a, b, c] = [m[1], m[2], m[3]].map(Number);
   const lt = (/** @type {number} */ x, /** @type {number} */ y) => b < x || (b === x && c < y);
   if (a < 22 || a === 23 || a === 25) return 'eol';
   if (a === 22) return lt(24, 0) ? 'old' : '';
@@ -29,9 +32,18 @@ export function nodeSecurityNote(v = process.versions.node) {
 
 /**
  * Commands that get the note: those that use the network (fetch, probe, logging-probe send) and those that parse
- * input files (report, convert, spec, logging-probe verify): JSON.parse and the YAML/CSV readers run on them.
+ * input files (report, convert, spec, coverage, query --response, logging-probe verify): JSON.parse and the
+ * YAML/CSV readers run on them. `query` always gets it (it is fine to say it when no file is read).
  * @param {string|undefined} cmd @param {string|undefined} [sub]
  */
 export function wantsNodeNote(cmd, sub) {
-  return ['fetch', 'probe', 'report', 'convert', 'spec', 'logging-probe'].includes(String(cmd)) && !(cmd === 'logging-probe' && sub !== 'send' && sub !== 'verify');
+  return ['fetch', 'probe', 'report', 'convert', 'spec', 'coverage', 'query', 'logging-probe'].includes(String(cmd)) && !(cmd === 'logging-probe' && sub !== 'send' && sub !== 'verify');
+}
+
+/**
+ * The Node version the note is about: API_DEAD_ENDS_NODE_VERSION (tests) only when it is a plain x.y.z version,
+ * otherwise the running Node. @param {string|undefined} env @param {string} [real]
+ */
+export function noteVersion(env, real = process.versions.node) {
+  return typeof env === 'string' && /^v?\d+\.\d+\.\d+$/.test(env) ? env : real;
 }

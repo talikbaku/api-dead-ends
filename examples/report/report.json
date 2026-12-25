@@ -3,7 +3,8 @@
   "api": {
     "title": "Shop API (demo)",
     "version": "1.4.2",
-    "base": "/api/v1"
+    "base": "/api/v1",
+    "words": "fold"
   },
   "window": {
     "days": 30,
@@ -3052,7 +3053,7 @@
             ],
             [
               "2026-11-24T14:32",
-              20
+              21
             ],
             [
               "2026-11-24T14:33",
@@ -3069,13 +3070,13 @@
       {
         "method": "GET",
         "path": "/api/v1/products",
-        "errors5xx": 22,
-        "records5xx": 22,
-        "traces": 22,
+        "errors5xx": 23,
+        "records5xx": 23,
+        "traces": 23,
         "messages": [
           {
             "text": "search index replica {n} not ready, retry later",
-            "count": 22,
+            "count": 23,
             "firstSeen": "2026-11-24T00:41:09.000Z",
             "trace": "{example-trace-3}"
           }
@@ -3085,7 +3086,7 @@
           "points": [
             [
               "2026-11-24T00:41",
-              1
+              2
             ],
             [
               "2026-11-24T03:12",

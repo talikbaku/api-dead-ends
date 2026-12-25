@@ -31,10 +31,11 @@ export function knownUnit(field) {
 
 /**
  * Unit for a field without one in its name, from its median and its largest value (or p99). HTTP medians are rarely
- * under 1 ms or over 100 s, but a median of 0.5–100 fits both milliseconds and seconds (a service that mostly waits
- * for a 20 s timeout has a median of about 20 in seconds). There the largest value decides: ≥ 1000 → ms (in seconds
- * that would be a request of over 16 minutes), < 600 → s (in milliseconds nothing over 0.6 s in a whole day of
- * traffic). Otherwise, or without the values: null — the caller asks for --duration-unit instead of guessing.
+ * under 1 ms or over 100 s, but a median of 0.5–100 fits both milliseconds and seconds. There only one shape is taken
+ * as seconds: the timeout shape, where most requests wait for a fixed limit, so the median is close to the largest
+ * value (median ≥ 0.3 × max, e.g. 20 and 25: a 20 s timeout; in milliseconds nothing over 25 ms in a whole day).
+ * A largest value ≥ 1000 means ms (in seconds a request of over 16 minutes). Otherwise, or without the values:
+ * null — the caller asks for --duration-unit instead of guessing (a median of 5 and a max of 400 fits both).
  * @param {number|null|undefined} median
  * @param {number|null|undefined} [max] the largest value or a high percentile
  * @returns {keyof typeof DUR_UNITS | null}
@@ -49,7 +50,7 @@ export function guessUnit(median, max) {
   const x = Number(max);
   if (max == null || !Number.isFinite(x) || x <= 0) return null;
   if (x >= 1000) return 'ms';
-  if (x < 600) return 's';
+  if (x < 600 && m >= 0.3 * x) return 's';
   return null;
 }
 

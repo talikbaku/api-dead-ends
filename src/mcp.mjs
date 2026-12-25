@@ -12,7 +12,7 @@ import { detectProject } from './setup/detect.mjs';
 import { SOURCES, ROUTE_SOURCES, recommendSource, promPreset, buildSteps, safeName } from './setup/plan.mjs';
 import { parseRoutes, routesToOpenApi } from './routes.mjs';
 import { loadSpec, literalSegments, specSegments } from './spec.mjs';
-import { specFromTraffic, withoutOmitted, noSpecWordsNote, EMPTY_SPEC, TRAFFIC_MIN_SIBLINGS } from './traffic.mjs';
+import { specFromTraffic, EMPTY_SPEC, TRAFFIC_MIN_SIBLINGS } from './traffic.mjs';
 import { parseSpecText } from './yaml.mjs';
 import { isIdSegment } from './template.mjs';
 import { stripUnsafe } from './textsafe.mjs';
@@ -24,7 +24,7 @@ import { toHtml } from './html.mjs';
 import { runInit } from './setup/wizard.mjs';
 import { foldWords } from './words.mjs';
 import { e2eCoverage } from './e2e.mjs';
-import { envelope } from './envelope.mjs';
+import { envelope, noSpecFields, agentTotals } from './envelope.mjs';
 import { PassThrough } from 'node:stream';
 import { writeSafe } from './safewrite.mjs';
 import { nodeSecurityNote } from './nodecheck.mjs';
@@ -198,7 +198,8 @@ async function loadInputs(cwd, a) {
   if (a.twins != null && !['on', 'off'].includes(a.twins)) throw new Error('twins must be on or off');
   const f = foldWords(dailyRows, spec, { mode: words, ...(trafficOnly ? { minSiblings: TRAFFIC_MIN_SIBLINGS } : {}) });
   dailyRows = f.rows;
-  if (trafficOnly) { spec = specFromTraffic(dailyRows); dailyRows = withoutOmitted(dailyRows, spec); }
+  // endpoints over the cap stay in the rows: classify counts their requests in the totals and nothing else
+  if (trafficOnly) spec = specFromTraffic(dailyRows);
   const merged = new Map();
   for (const r of dailyRows) addRow(merged, { ...r, day: undefined }, { template: false });
   const cOpt = { words, twins: a.twins == null ? Boolean(spec.generated) && !trafficOnly : a.twins === 'on', errorCount: a.errorCount ?? null };
@@ -282,9 +283,8 @@ async function callTool(name, a = {}) {
     const ep = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, share5xxPct: share(e.errors5xx, e.calls), class: e.class, last_seen: e.last_seen,
       ...(e.undocumented ? { undocumented: true } : {}), ...(e.took5xx ? { took5xx: e.took5xx } : {}) });
     return wrap({
-      ...(r.api.trafficOnly ? { trafficOnly: true, wordsNote: noSpecWordsNote(words) } : {}),
-      ...(r.api.omittedEndpoints ? { omittedEndpoints: r.api.omittedEndpoints } : {}),
-      window: r.window, totals: r.totals, thresholds: r.thresholds,
+      ...noSpecFields(r, words, 'mcp'),
+      window: r.window, totals: agentTotals(r), thresholds: r.thresholds,
       serverErrors: r.serverErrors.slice(0, top).map(ep),
       errorsBelowThreshold: r.errorsBelow.slice(0, top).map(ep),
       clientErrors: r.clientErrors.slice(0, top).map((e) => ({ method: e.method, path: e.path, calls: e.calls, errors4xx: e.errors4xx, share4xxPct: share(e.errors4xx, e.calls), status: Object.fromEntries(e.status) })),
@@ -298,7 +298,8 @@ async function callTool(name, a = {}) {
       ...(a.e2e ? { e2e: e2eCoverage(classify(rows, spec, { ...cOpt, days: a.days }), { ignore: e2eIgnore(a.e2eIgnore) }) } : {}),
       ...(folded.length ? { folded: folded.slice(0, top) } : {}),
       excludedToday: excluded(win),
-      note: 'not_seen means no calls in this window: it may be rare or not logged. Recommend, never delete automatically.',
+      // without a spec there is no not_seen list to explain
+      ...(r.api.trafficOnly ? {} : { note: 'not_seen means no calls in this window: it may be rare or not logged. Recommend, never delete automatically.' }),
     }, { tool: 'analyze_usage' });
   }
   if (name === 'init') {
@@ -317,14 +318,13 @@ async function callTool(name, a = {}) {
     const { spec, rows, dailyRows, folded, cOpt, words } = await loadInputs(cwd, a);
     const win = dailyRows.some((x) => x.day) ? computeWindows(dailyRows, spec, { ...cOpt, includeToday: Boolean(a.includeToday) }) : null;
     const r = win ? win.windows.all : classify(rows, spec, { ...cOpt, days: a.days });
-    const extra = { spikes: win?.spikes || [], toolVersion: INFO.version, excludedToday: excluded(win), folded };
+    const extra = { spikes: win?.spikes || [], toolVersion: INFO.version, excludedToday: excluded(win), folded, words, surface: /** @type {'mcp'} */ ('mcp') };
     await mkdir(target, { recursive: true });
     const real = await inside(cwd, a.out); // re-check after mkdir; write into the resolved folder
     await writeSafe(resolve(real, 'report.md'), toMarkdown(r, extra));
     await writeSafe(resolve(real, 'report.json'), toJson(r, extra));
     await writeSafe(resolve(real, 'report.html'), toHtml(r, { ...extra, win }));
-    return wrap({ written: ['report.md', 'report.json', 'report.html'].map((f) => `${a.out.replace(/\/$/, '')}/${f}`), totals: r.totals, spikes: extra.spikes.length, excludedToday: extra.excludedToday,
-      ...(r.api.trafficOnly ? { trafficOnly: true, wordsNote: noSpecWordsNote(words) } : {}), ...(r.api.omittedEndpoints ? { omittedEndpoints: r.api.omittedEndpoints } : {}) }, { tool: 'write_report' });
+    return wrap({ ...noSpecFields(r, words, 'mcp'), written: ['report.md', 'report.json', 'report.html'].map((f) => `${a.out.replace(/\/$/, '')}/${f}`), totals: agentTotals(r), spikes: extra.spikes.length, excludedToday: extra.excludedToday }, { tool: 'write_report' });
   }
   throw new Error(`unknown tool ${name}`);
 }
