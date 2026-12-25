@@ -2,7 +2,7 @@
 // Reports: Markdown (for people) and JSON (for CI and other tools).
 
 import { formatStatus } from './usage.mjs';
-import { RISKY } from './classify.mjs';
+import { RISKY, ruleText, overByCount } from './classify.mjs';
 import { hourLabel, rps } from './changes.mjs';
 import { UNSAFE } from './textsafe.mjs';
 import { e2eToMarkdown } from './e2e.mjs';
@@ -68,7 +68,7 @@ export function toMarkdown(r, opt = {}) {
   L.push('## Summary', '');
   if (opt.excludedToday) L.push(`> **Today (${txt(opt.excludedToday)}) is not counted**: it is a partial day. Pass \`--include-today\` to count it.`, '');
   const below5 = r.errorsBelow.reduce((a, e) => a + e.errors5xx, 0);
-  L.push(`- **${pl(t.serverErrors, 'endpoint')} with server errors** (5xx ≥ ${+(th.errorShare * 100).toFixed(3)}% of calls and ≥ ${th.errorMin} responses)${t.serverErrorsBelowThreshold ? ` — **and ${n(below5)} more 5xx on ${pl(t.serverErrorsBelowThreshold, 'endpoint')} below that threshold**` : ''}.`);
+  L.push(`- **${pl(t.serverErrors, 'endpoint')} with server errors** (${ruleText(th)})${t.serverErrorsBelowThreshold ? ` — **and ${n(below5)} more 5xx on ${pl(t.serverErrorsBelowThreshold, 'endpoint')} below that threshold**` : ''}.`);
   if ((opt.spikes || []).length) L.push(`- **${pl(opt.spikes.length, 'recent spike')}**: 5xx over the threshold in the last days and ≥ 3× the days before.`);
   if (t.clientErrors) L.push(`- **${pl(t.clientErrors, 'endpoint')} with many client errors** (4xx other than 401/404 ≥ 10%).`);
   L.push(`- **${pl(t.shadow, 'undocumented endpoint')}** called (not in the spec)${r.shadow.some((x) => RISKY.test(x.path)) ? ' — **includes debug/admin paths**' : ''}${t.ambiguous ? `; plus ${t.ambiguous} path${t.ambiguous === 1 ? '' : 's'} that may be separate routes (see the hint below)` : ''}.`);
@@ -122,8 +122,8 @@ export function toMarkdown(r, opt = {}) {
     sp.map((x) => [x.method, code(x.path), `last ${pl(x.window, 'day')}`, n(x.errors5xx), pct(x.errors5xx, x.calls), `${(x.wholeShare * 100).toFixed(2)}%`]),
     'Over the threshold in a recent window and at least 3× the 5xx share of the days before it. Look at what changed.');
   sec('Server errors', ['Method', 'Path', 'Calls', '5xx', 'Share', 'Statuses'],
-    r.serverErrors.map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), pct(e.errors5xx, e.calls), st(e.status)]),
-    `Rule: 5xx ≥ ${+(th.errorShare * 100).toFixed(3)}% of calls **and** ≥ ${th.errorMin} responses (change with \`--error-share\`, \`--error-min\`).`);
+    r.serverErrors.map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), `${pct(e.errors5xx, e.calls)}${overByCount(e.errors5xx, e.calls, th) ? ' (over by count)' : ''}`, st(e.status)]),
+    `Rule: ${ruleText(th)} (change with \`--error-share\`, \`--error-min\`, \`--error-count\`).`);
   if (r.errorsBelow.length) sec('Other endpoints with 5xx (below the threshold)', ['Method', 'Path', 'Calls', '5xx', 'Share'],
     r.errorsBelow.slice(0, TOP).map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), pct(e.errors5xx, e.calls)]));
   // Per-day numbers (the text behind the HTML sparklines) for endpoints with 5xx and recent spikes.

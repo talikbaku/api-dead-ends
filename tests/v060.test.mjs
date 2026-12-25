@@ -188,3 +188,49 @@ test('fetch kibana --help lists --access-filter', () => {
   assert.match(r.stdout, /fetch kibana[^\n]*--access-filter/);
   assert.match(r.stdout, /--access-filter Q\s+keep only access records/);
 });
+
+// ---------- 5. --error-count ----------
+
+import { classify, overThreshold, overByCount, ruleText } from '../src/classify.mjs';
+import { loadSpec } from '../src/spec.mjs';
+import { toMarkdown, toJson } from '../src/report.mjs';
+import { toHtml } from '../src/html.mjs';
+import { dataOnlyReport } from '../src/envelope.mjs';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const SHOP = loadSpec({ openapi: '3.0.0', info: { title: 'Shop', version: '1' }, paths: { '/api/orders': { get: {}, post: {} }, '/api/orders/{id}': { get: {} }, '/api/cart': { get: {} } } });
+const row = (method, path, calls, st, extra = {}) => ({ method, path, calls, first_seen: '', last_seen: '', status: new Map(Object.entries(st)), ...extra });
+
+test('--error-count: over the threshold by count alone, default off', () => {
+  const rows = [row('GET', '/api/orders', 200000, { 200: 199300, 500: 700 }), row('POST', '/api/orders', 500, { 201: 480, 500: 20 })];
+  const off = classify(rows, SHOP, { days: 1 });
+  assert.deepEqual(off.serverErrors.map((e) => e.method), ['POST']);
+  assert.equal(off.thresholds.errorCount, null);
+  const on = classify(rows, SHOP, { days: 1, errorCount: 500 });
+  assert.deepEqual(on.serverErrors.map((e) => e.method).sort(), ['GET', 'POST']);
+  assert.equal(on.thresholds.errorCount, 500);
+  assert.equal(overByCount(700, 200000, on.thresholds), true);
+  assert.equal(overByCount(20, 500, on.thresholds), false);
+  assert.equal(overThreshold(499, 200000, on.thresholds), false);
+  assert.match(ruleText(on.thresholds), /or ≥ 500 responses at any share/);
+  const md = toMarkdown(on);
+  assert.match(md, /Rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ 500 responses at any share/);
+  assert.match(md, /\| GET \| `\/api\/orders` \| 200,000 \| 700 \| 0\.35% \(over by count\) \|/);
+  assert.equal(JSON.parse(toJson(on)).thresholds.errorCount, 500);
+  assert.equal(dataOnlyReport(on).data.thresholds.errorCount, 500);
+  const html = toHtml(on, {});
+  assert.ok(html.includes('"overCount":"over by count"') && html.includes('S.overCount'), 'the badge says it in words');
+});
+
+test('cli report --error-count: validated, applied', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-v060-'));
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'Shop', version: '1' }, paths: { '/api/orders': { get: {} } } }));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,200000,200:199300|500:700\n');
+  const ok = cli('report', '--usage', join(dir, 'u.csv'), '--spec', join(dir, 'spec.json'), '--days', '1', '--error-count', '500', '--json');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).totals.serverErrors, 1);
+  assert.equal(cli('report', '--usage', join(dir, 'u.csv'), '--spec', join(dir, 'spec.json'), '--error-count', 'x').status, 2);
+  assert.match(cli('report', '--help').stdout, /--error-count N/);
+});

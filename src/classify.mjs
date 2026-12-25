@@ -22,6 +22,7 @@ const PROBE = [
  * @property {number} [days]          window length in days (for confidence and labels)
  * @property {number} [errorShare]    5xx share for a server_errors finding (default 0.01)
  * @property {number} [errorMin]      minimum 5xx count for a finding (default 10)
+ * @property {number|null} [errorCount] also a finding at this many 5xx, whatever the share (default off)
  * @property {boolean} [keepPreflight] do not move OPTIONS/HEAD to noise
  * @property {'show'|'fold'|'hide'} [words] how words on a parameter are shown in `ambiguous` (default show; the CLI passes fold)
  * @property {boolean} [twins]       merge PUT and PATCH on the same path into one "PUT|PATCH" operation (default: on for route-derived specs)
@@ -70,6 +71,7 @@ export function classify(rows, spec, opt = {}) {
   const RARE = opt.rare ?? 100;
   const ERR_SHARE = opt.errorShare ?? 0.01;
   const ERR_MIN = opt.errorMin ?? 10;
+  const ERR_COUNT = opt.errorCount ?? null;
   const ops = spec.ops.map((o) => ({ op: o, calls: 0, status: new Map(), first_seen: '', last_seen: '', rows: 0 }));
   const byOp = new Map(ops.map((x) => [x.op, x]));
 
@@ -166,7 +168,7 @@ export function classify(rows, spec, opt = {}) {
   }
 
   const serverErrors = endpoints
-    .filter((e) => e.errors5xx >= ERR_MIN && e.calls > 0 && e.errors5xx / e.calls >= ERR_SHARE)
+    .filter((e) => overThreshold(e.errors5xx, e.calls, { errorShare: ERR_SHARE, errorMin: ERR_MIN, errorCount: ERR_COUNT }))
     .sort((a, b) => b.errors5xx / b.calls - a.errors5xx / a.calls);
 
   // 5xx that did not pass the threshold, and endpoints with many client errors (4xx).
@@ -224,7 +226,7 @@ export function classify(rows, spec, opt = {}) {
       ambiguous: ambiguous.length,
       twinsMerged,
     },
-    thresholds: { rare: RARE, errorShare: ERR_SHARE, errorMin: ERR_MIN },
+    thresholds: { rare: RARE, errorShare: ERR_SHARE, errorMin: ERR_MIN, errorCount: ERR_COUNT },
     endpoints,
     shadow: shadow.sort((a, b) => b.calls - a.calls),
     noise: noise.sort((a, b) => b.calls - a.calls),
@@ -233,6 +235,25 @@ export function classify(rows, spec, opt = {}) {
     clientErrors,
     ambiguous,
   };
+}
+
+/**
+ * A server-error finding: (5xx share ≥ errorShare AND 5xx ≥ errorMin) OR 5xx ≥ errorCount (when set).
+ * @param {number} e5 @param {number} calls @param {{ errorShare: number, errorMin: number, errorCount?: number|null }} th
+ */
+export function overThreshold(e5, calls, th) {
+  if (!(calls > 0) || !(e5 > 0)) return false;
+  return (e5 >= th.errorMin && e5 / calls >= th.errorShare) || (th.errorCount != null && e5 >= th.errorCount);
+}
+
+/** Over the threshold only because of --error-count (the share is below it). @param {number} e5 @param {number} calls @param {{ errorShare: number, errorMin: number, errorCount?: number|null }} th */
+export function overByCount(e5, calls, th) {
+  return overThreshold(e5, calls, th) && !(e5 >= th.errorMin && e5 / calls >= th.errorShare);
+}
+
+/** The rule in words. @param {{ errorShare: number, errorMin: number, errorCount?: number|null }} th */
+export function ruleText(th) {
+  return `5xx ≥ ${+(th.errorShare * 100).toFixed(3)}% of calls and ≥ ${th.errorMin} responses${th.errorCount != null ? `, or ≥ ${th.errorCount} responses at any share` : ''}`;
 }
 
 /** Debug, admin and infrastructure paths: worth a look when they answer 2xx. */

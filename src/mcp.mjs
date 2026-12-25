@@ -80,6 +80,7 @@ const TOOLS = [
       spec: str('OpenAPI/Swagger path (JSON or YAML)'), routes: str('Or a framework route list'), usage: str('Usage table path'),
       response: str('Or a saved source response'), source: { type: 'string', enum: Object.keys(ADAPTERS) }, days: DAYS,
       words: WORDS, twins: TWINS, includeToday: { type: 'boolean', description: "Count today's partial day (default: left out when the data spans several days)" },
+      errorCount: { type: 'integer', minimum: 1, maximum: 1000000000000, description: 'Also a server-error finding at this many 5xx, whatever the share (default off). The normal rule is 5xx ≥ 1% of calls and ≥ 10 responses.' },
     } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -120,12 +121,13 @@ const TOOLS = [
   {
     name: 'analyze_usage',
     title: 'Analyze a usage table',
-    description: 'Compare a usage table (CSV/JSON from `convert` or `fetch`) or a saved source response with the spec or a route list. Returns totals, server errors (with share), 5xx below threshold, client errors, undocumented and possibly-undocumented endpoints, not-seen endpoints.',
+    description: 'Compare a usage table (CSV/JSON from `convert` or `fetch`) or a saved source response with the spec or a route list. Returns totals, server errors (with share; rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ errorCount at any share), 5xx below threshold, client errors, undocumented and possibly-undocumented endpoints, not-seen endpoints.',
     inputSchema: { type: 'object', properties: {
       spec: str('OpenAPI/Swagger path (JSON or YAML)'), routes: str('Alternatively: a framework route list (routes.txt/json)'), usage: str('Usage table path (method,path,calls,…)'),
       response: str('Alternatively: a saved source response to convert first'), source: { type: 'string', enum: Object.keys(ADAPTERS) },
       days: DAYS, top: { type: 'integer', minimum: 1, maximum: 1000, description: 'Max items per list (default 20)' },
       words: WORDS, twins: TWINS, includeToday: { type: 'boolean', description: "Count today's partial day (default: left out when the data spans several days, same as write_report)" },
+      errorCount: { type: 'integer', minimum: 1, maximum: 1000000000000, description: 'Also a server-error finding at this many 5xx, whatever the share (default off). The normal rule is 5xx ≥ 1% of calls and ≥ 10 responses.' },
       e2e: { type: 'boolean', description: 'Add E2E coverage: covered (a response other than e2eIgnore), only 401/403/404, never called, status unknown. Counts today.' },
       e2eIgnore: { type: 'array', items: { type: 'integer', minimum: 100, maximum: 599 }, description: 'Status codes that do not count as coverage (default [401, 403, 404])' },
     } },
@@ -194,7 +196,7 @@ async function loadInputs(cwd, a) {
   dailyRows = f.rows;
   const merged = new Map();
   for (const r of dailyRows) addRow(merged, { ...r, day: undefined }, { template: false });
-  const cOpt = { words, twins: a.twins == null ? Boolean(spec.generated) : a.twins === 'on' };
+  const cOpt = { words, twins: a.twins == null ? Boolean(spec.generated) : a.twins === 'on', errorCount: a.errorCount ?? null };
   return { spec, rows: [...merged.values()], dailyRows, folded: f.folded, cOpt };
 }
 

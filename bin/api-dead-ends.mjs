@@ -86,6 +86,7 @@ Commands:
       --keep-preflight    do not hide OPTIONS/HEAD as noise
       --error-min N       server-error finding needs at least N 5xx responses (default 10)
       --error-share P     … and at least P% of calls (default 1)
+      --error-count N     … or at least N 5xx at any share (default off): a busy endpoint with many 5xx under 1%
       --e2e               E2E coverage: covered only by a response other than 401/403/404 (--e2e-ignore 401,403,404)
       --words MODE        literal words in undocumented paths: fold (default), hide, show
       --twins on|off      count a PUT/PATCH pair on one path as one operation (default: on for route-derived specs)
@@ -116,7 +117,7 @@ try {
     files: { type: 'string' }, logs: { type: 'string', multiple: true }, dir: { type: 'string' }, 'log-name': { type: 'string' },
     response: { type: 'string' }, daily: { type: 'boolean' }, hourly: { type: 'boolean' }, tz: { type: 'string' }, errors: { type: 'string' }, html: { type: 'boolean' },
     duplicates: { type: 'string' }, reference: { type: 'string' }, 'include-today': { type: 'boolean' }, 'dup-window': { type: 'string' },
-    pages: { type: 'string' }, 'api-host': { type: 'string' }, 'error-hours': { type: 'string' }, 'trace-field': { type: 'string' }, 'error-field': { type: 'string' }, login: { type: 'boolean' }, headed: { type: 'boolean' }, probe: { type: 'string' }, 'slow-ms': { type: 'string' }, 'error-min': { type: 'string' }, 'error-share': { type: 'string' }, title: { type: 'string' }, tenant: { type: 'string' }, 'max-rows': { type: 'string' },
+    pages: { type: 'string' }, 'api-host': { type: 'string' }, 'error-hours': { type: 'string' }, 'trace-field': { type: 'string' }, 'error-field': { type: 'string' }, login: { type: 'boolean' }, headed: { type: 'boolean' }, probe: { type: 'string' }, 'slow-ms': { type: 'string' }, 'error-min': { type: 'string' }, 'error-share': { type: 'string' }, 'error-count': { type: 'string' }, title: { type: 'string' }, tenant: { type: 'string' }, 'max-rows': { type: 'string' },
     run: { type: 'string' }, rate: { type: 'string' }, timeout: { type: 'string' }, 'max-ops': { type: 'string' }, 'include-writes': { type: 'boolean' }, 'i-understand-this-is-staging': { type: 'boolean' },
     'target-is-staging': { type: 'boolean' }, header: { type: 'string', multiple: true }, 'base-path': { type: 'string' },
     'error-service': { type: 'string' }, 'error-level': { type: 'string' }, 'error-match': { type: 'string' },
@@ -234,6 +235,7 @@ Reads VictoriaLogs over its HTTP API (LogsQL, read-only). Method/path/status/tra
 Writes report.md, report.json and report.html (with --out), or prints Markdown / JSON.
   --days N          window length when the data has no dates     --rare N         fewer calls = rare (default 100)
   --error-share P   server-error finding: 5xx ≥ P% (default 1)    --error-min N    … and ≥ N responses (default 10)
+  --error-count N   … or ≥ N 5xx whatever the share (default off: many 5xx on a busy endpoint can stay under 1%)
   --probe F         add probe.json                                 --duplicates F   add duplicates.json
   --include-today   keep today's partial day in the windows (an incident in progress)
   --errors F        add error texts (from fetch kibana|victorialogs --errors)        --tz Zone   also show hours in this time zone, e.g. America/New_York
@@ -663,7 +665,7 @@ try {
     const share = num('error-share', 0, 100); // always a percent: 1 = 1%, 0.5 = 0.5%
     const failOn = v['fail-on']?.split(',').map((x) => x.trim()).filter(Boolean);
     for (const x of failOn || []) if (!['new-shadow', 'deprecated-growth'].includes(x)) fail(`--fail-on: unknown check "${x}". Use: new-shadow, deprecated-growth`);
-    const cOpt = { rare: num('rare', 1, 1e9), keepPreflight: v['keep-preflight'], errorMin: num('error-min', 1, 1e9), errorShare: share === undefined ? undefined : share / 100,
+    const cOpt = { rare: num('rare', 1, 1e9), keepPreflight: v['keep-preflight'], errorMin: num('error-min', 1, 1e9), errorCount: num('error-count', 1, 1e12), errorShare: share === undefined ? undefined : share / 100,
       words: wordMode, twins: v.twins === undefined ? undefined : v.twins === 'on' };
     // With per-day data the window is what the data covers; --days only applies to tables without dates.
     const win = hasDays ? computeWindows(dailyRows, spec, { ...cOpt, includeToday: v['include-today'] }) : null;
