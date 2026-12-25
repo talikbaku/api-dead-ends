@@ -36,7 +36,7 @@ const STR = {
 export function toHtml(r, extra = {}) {
   const win = extra.win || null;
   const pack = (/** @type {any} */ x) => ({
-    window: x.window, totals: x.totals, thresholds: x.thresholds,
+    window: x.window, totals: x.totals, thresholds: x.thresholds, om: Number(x.api?.omittedRequests) || 0, // left-out requests in this window
     endpoints: x.endpoints.map((/** @type {any} */ e) => ({ m: e.method, p: e.path, c: e.class, n: e.calls, e5: e.errors5xx, ls: e.last_seen, ph: e.periodicHint, st: Object.fromEntries(e.status), ...(e.took5xx ? { tk: e.took5xx } : {}) })),
     serverErrors: x.serverErrors.map((/** @type {any} */ e) => ({ m: e.method, p: e.path })),
     clientErrors: x.clientErrors.map((/** @type {any} */ e) => ({ m: e.method, p: e.path, n: e.calls, e4: e.errors4xx })),
@@ -108,6 +108,7 @@ h1{font-size:1.1875rem;margin:0}.sub{color:var(--muted);font-size:0.78125rem}.se
 th{font-size:0.71875rem;text-transform:uppercase;letter-spacing:.03em;color:var(--faint);text-align:left;font-weight:600;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:middle}tr:last-child td{border-bottom:0}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}th.n{text-align:right}.card p{margin:0;padding:9px 13px}
 .ep{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.78125rem;overflow-wrap:break-word}.nw{white-space:nowrap}
+@media (max-width:700px){td.pc{min-width:9.5rem}}
 .msg{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.78rem;overflow-wrap:anywhere;min-width:14rem}.m{font-size:0.6875rem;font-weight:700;color:var(--muted);white-space:nowrap}
 .badge{font-size:0.71875rem;padding:2px 7px;border-radius:6px;white-space:nowrap}.b-bad{background:var(--bad-s);color:var(--bad)}.b-warn{background:var(--warn-s);color:var(--warn)}.b-gray{background:var(--gray-s);color:var(--muted)}
 .empty{padding:14px 13px;color:var(--muted)}.small{font-size:0.75rem;color:var(--muted)}footer{color:var(--faint);font-size:0.75rem;margin-top:20px}svg{display:block}
@@ -144,7 +145,7 @@ function spark(key, field, color) {
 }
 // a path breaks after a "/" on a narrow screen (an empty <wbr> element, never markup from the data), not inside a word
 const pathEl = (p) => el('span', { class: 'ep' }, String(p).split('/').flatMap((x, i, a) => i < a.length - 1 ? [x + '/', el('wbr', {})] : [x]));
-const epCell = (m, p, u) => el('td', {}, el('span', { class: 'm' }, m), ' ', pathEl(p), u ? [' ', el('span', { class: 'badge b-warn' }, S.undoc)] : null);
+const epCell = (m, p, u) => el('td', { class: 'pc' }, el('span', { class: 'm' }, m), ' ', pathEl(p), u ? [' ', el('span', { class: 'badge b-warn' }, S.undoc)] : null);
 const measured = (t, e5) => t && e5 > 0 && t.n < 0.9 * e5 ? ' (' + fmt(t.n) + ' ' + S.of + ' ' + fmt(e5) + ' ' + S.measured + ')' : '';
 const took = (t, e5) => !t ? '' : t.timeout ? [t.range + measured(t, e5) + ' ', el('span', { class: 'badge b-bad' }, S.timeout + ' (' + Math.round(t.topShare * 100) + '% ' + t.top + ')')] : t.range + measured(t, e5);
 function table(head, rows) {
@@ -209,7 +210,7 @@ function view(l) {
       D.api.noSpec ? null : tile(S.notSeen, String(t.not_seen), '', 'notSeen'), D.api.noSpec ? null : tile(S.dep, String(t.deprecated_in_use), '', 'dep')),
       card('Look at first', null, table([S.path, 'Why'], top(l).map(([m, p, why, go]) => el('tr', { style: 'cursor:pointer', onclick: (ev) => { if (ev.target.closest('button')) return; st.tab = go; render('tab'); } }, epCell(m, p), el('td', { class: 'small' }, el('button', { type: 'button', class: 'lnk', onclick: () => { st.tab = go; render('tab'); } }, why)))))),
       D.api.noSpec ? el('div', { class: 'card' }, el('div', { class: 'desc' }, S.noSpecNote + (D.api.words === 'hide' ? ' ' + (D.api.surface === 'mcp' ? S.wordsHiddenMcp : S.wordsHidden) : '')),
-        D.api.omittedEndpoints ? el('div', { class: 'desc' }, el('span', { class: 'badge b-warn' }, fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(D.api.omittedRequests) + ' ' + S.requests.toLowerCase() + ') ' + S.leftOut), ' ' + fmt(t.operations) + ' ' + S.leftOutNote) : null)
+        D.api.omittedEndpoints ? el('div', { class: 'desc' }, el('span', { class: 'badge b-warn' }, fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(w.om) + ' ' + S.requests.toLowerCase() + ') ' + S.leftOut), ' ' + fmt(t.operations) + ' ' + S.leftOutNote) : null)
         : card(S.notSeen, S.notVerdict, el('div', { class: 'desc' }, S.confidence + ': ' + w.window.confidence + ' · ' + S.window + ': ' + (w.window.days ?? '?') + ' ' + S.days + ' · ' + S.operations + ': ' + t.operations))];
   }
   if (st.tab === 'spikes') return card(S.spikes, S.spikeNote, table([S.path, S.window, '5xx', S.share, 'Days before'], D.spikes.map((x) => el('tr', {}, epCell(x.method, x.path), el('td', {}, x.window + ' ' + (x.window === 1 ? S.day : S.days)), el('td', { class: 'n' }, fmt(x.errors5xx)), el('td', { class: 'n' }, pct(x.errors5xx, x.calls)), el('td', { class: 'n' }, (x.wholeShare * 100).toFixed(2) + '%')))));
@@ -233,7 +234,7 @@ function render(focus) {
   const l = lists();
   document.getElementById('title').textContent = D.api.noSpec ? 'API report · ' + S.noSpec : D.api.title + (D.api.version ? ' · v' + D.api.version : '');
   document.title = (D.api.noSpec ? S.noSpec : D.api.title) + ' — API report';
-  document.getElementById('sub').textContent = (W().window.from || '').slice(0, 10) + ' – ' + (W().window.to || '').slice(0, 10) + ' · ' + fmt(W().totals.requests) + ' ' + S.requests.toLowerCase() + (D.api.omittedEndpoints ? ' · ' + fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(D.api.omittedRequests) + ' ' + S.requests.toLowerCase() + ') ' + S.leftOut : '') + (D.excludedToday ? ' · ' + D.excludedToday + ': ' + S.excluded : '');
+  document.getElementById('sub').textContent = (W().window.from || '').slice(0, 10) + ' – ' + (W().window.to || '').slice(0, 10) + ' · ' + fmt(W().totals.requests) + ' ' + S.requests.toLowerCase() + (D.api.omittedEndpoints ? ' · ' + fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(W().om) + ' ' + S.requests.toLowerCase() + ') ' + S.leftOut : '') + (D.excludedToday ? ' · ' + D.excludedToday + ': ' + S.excluded : '');
   const seg = document.getElementById('seg'); seg.replaceChildren(...(keys.length > 1 ? keys.map((k) => el('button', { type: 'button', class: st.win === k ? 'on' : '', 'aria-pressed': String(st.win === k), 'data-k': k, onclick: () => { st.win = k; render('win'); } }, k === 'all' ? S.all : k + ' ' + (k === '1' ? S.day : S.days))) : []));
   const tabs = document.getElementById('tabs'); tabs.replaceChildren(...TABS.map(([k, f]) => { const c = f(l); if (c === null && k !== 'overview') return null; const on = st.tab === k; return el('button', { type: 'button', role: 'tab', id: 'tab-' + k, 'aria-selected': String(on), 'aria-controls': 'main', tabindex: on ? '0' : '-1', class: on ? 'on' : '', onclick: () => { st.tab = k; render('tab'); }, ...(c ? { 'aria-label': S[k] + ', ' + c[0] } : {}) }, S[k], c ? el('span', { class: c[1] ? 'cnt ' + c[1] : 'cnt', 'aria-hidden': 'true' }, c[0]) : null); }).filter(Boolean));
   const main = document.getElementById('main'); main.setAttribute('aria-labelledby', 'tab-' + st.tab);

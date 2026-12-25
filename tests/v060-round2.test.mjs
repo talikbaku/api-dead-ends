@@ -70,8 +70,10 @@ test('cap: the requests of the endpoints left out count in the totals, in every 
   // report.html: the note in the overview card and the subtitle
   const html = toHtml(r, { win });
   assert.match(html, /"omittedEndpoints":1,"omittedRequests":80/);
-  assert.ok(html.includes("D.api.omittedEndpoints ? ' · ' + fmt(D.api.omittedEndpoints)"), 'subtitle');
-  assert.ok(html.includes("D.api.omittedEndpoints ? el('div', { class: 'desc' }"), 'overview no-spec card');
+  assert.match(html, /"om":80/);
+  assert.match(html, /"om":40/, 'each window carries its own left-out requests');
+  assert.ok(html.includes("D.api.omittedEndpoints ? ' · ' + fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(W().om)"), 'subtitle follows the window');
+  assert.ok(html.includes("D.api.omittedEndpoints ? el('div', { class: 'desc' }") && html.includes("' (' + fmt(w.om) + ' '"), 'overview no-spec card');
 });
 
 test('cap: CLI terminal summary and MCP say "N endpoints (M requests) left out"', async () => {
@@ -216,6 +218,7 @@ test('report.html: error texts wrap in their own cells, paths break after "/", t
   assert.ok(css.includes('.msg{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.78rem;overflow-wrap:anywhere;min-width:14rem}'));
   assert.doesNotMatch(css, /break-all/);
   assert.match(css, /\.tw\{overflow-x:auto/);
+  assert.match(css, /@media \(max-width:700px\)\{td\.pc\{min-width:9\.5rem\}\}/, 'path cells keep a readable width on phones');
   assert.doesNotMatch(css.match(/\.card\{[^}]*\}/)[0], /overflow/, 'the card itself does not scroll: its heading stays');
   for (const s of ["el('td', { class: 'msg' }, m.text)", "el('td', { class: 'msg' }, m.trace || '')", "el('wbr', {})", "el('td', { class: 'nw' }, hl(x.hour))", "el('div', { class: 'tw', 'data-name': title }, body)"]) assert.ok(html.includes(s), s);
 });

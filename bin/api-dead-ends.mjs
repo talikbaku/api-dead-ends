@@ -717,6 +717,8 @@ try {
       const dailyRows = fd.rows;
       let hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec || EMPTY_SPEC, fOpt).rows;
       let rspec = spec;
+      /** @type {((omReq: number) => void) | null} */
+      let noSpecNote = null;
       // No spec: the operations come from the traffic (after word folding); nothing is "undocumented" or "not called".
       if (trafficOnly) {
         const ts = specFromTraffic(dailyRows);
@@ -724,14 +726,12 @@ try {
         // endpoints over the cap stay in the daily rows (classify counts their requests); "What changed today" lists
         // endpoints, so they leave the hourly rows
         if (ts.omitted.size) hourlyRows = withoutOmitted(hourlyRows, ts);
-        if (say) {
+        if (say) noSpecNote = (/** @type {number} */ omReq) => {
           const om = ts.omitted.size;
-          // the requests of the endpoints left out, over the whole table (the report's totals follow its window)
-          const omReq = om ? dailyRows.reduce((acc, x) => acc + (ts.omitted.has(`${x.method} ${x.path}`) ? x.calls : 0), 0) : 0;
           const wordsNote = wordMode === 'hide' ? ' Words in paths are hidden as {word}, so different routes can merge: pass --spec, or --words fold if you agree to share path words.'
             : wordMode === 'fold' ? ` Words are folded into {word} only where one position holds ${TRAFFIC_MIN_SIBLINGS}+ different words: pass --words hide before sharing report.md / report.html.` : '';
           console.error(`Note: no --spec — traffic only: ${ts.ops.length} endpoints from the usage table${om ? ` (${om.toLocaleString('en-US')} endpoints (${omReq.toLocaleString('en-US')} requests) left out: only ${ts.ops.length} are kept — endpoints with 5xx first, then new ones, then the busiest; their requests still count in the totals)` : ''}. Errors, durations and changes are reported; undocumented and not-called endpoints need a spec.${wordsNote}`);
-        }
+        };
       }
       if (!rspec) throw new Error('no spec');
       const hasDays = dailyRows.some((x) => x.day);
@@ -744,6 +744,8 @@ try {
       if (say && win && v.days && Number(v.days) !== win.windows.all.window.days) console.error(`Note: the data covers ${win.windows.all.window.days} days; --days ${v.days} is ignored for per-day data.`);
       if (say && win?.droppedToday) console.error(`Note: today is incomplete and left out of the 30/7/3/1-day windows (add --include-today to count it)${hourlyRows.some((x) => x.hour) ? '; "What changed today" always uses today\'s full hours' : ''}.`);
       const r = win ? win.windows.all : classify(rows, rspec, { ...cOpt, days: nums.days });
+      // printed once the report's window is known: the left-out requests are those of that window, as in the report
+      if (noSpecNote) noSpecNote(Number(/** @type {any} */ (r.api).omittedRequests) || 0);
       const { computeChanges } = await import('../src/changes.mjs');
       const changes = hourlyRows.some((x) => x.hour) ? computeChanges(hourlyRows, rspec) : null;
       // E2E coverage counts every row, today included: the QA run usually just finished.
