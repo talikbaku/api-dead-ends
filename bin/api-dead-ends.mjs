@@ -627,7 +627,7 @@ try {
     if (!v.url || !v.service) fail('Usage: api-dead-ends fetch kibana --url "<Kibana Discover URL with the data view>" --service <name> [--days 15] [--daily] [--spec F] [-o usage.csv]');
     const { fetchKibana } = await import('../src/adapters/kibana.mjs');
     const { rows, skipped, errors } = await fetchKibana({ ...fields, url: String(v.url), service: String(v.service), days: numFlag('days', 1, 3650) ?? 15, log: (m) => console.error(m),
-      errors: !!v.errors, errorHours: numFlag('error-hours', 1, 24 * 31) ?? 24, traceField: v['trace-field'], errorField: v['error-field'],
+      errors: !!v.errors, errorHours: Math.round(numFlag('error-hours', 1, 24 * 31) ?? 24), traceField: v['trace-field'], errorField: v['error-field'],
       errorService: v['error-service'], errorLevel: v['error-level'] });
     await writeFetched(rows, errors);
     if (skipped.length) console.error(`WARNING: ${skipped.length} time windows skipped — usage table is incomplete.`);
@@ -636,7 +636,7 @@ try {
     const { fetchVictoriaLogs, httpRequest } = await import('../src/adapters/vlogs.mjs');
     if (v.tenant !== undefined && !/^\d{1,10}(:\d{1,10})?$/.test(String(v.tenant))) fail('--tenant must be AccountID:ProjectID, e.g. 0:0');
     const { rows, truncated, errors } = await fetchVictoriaLogs(httpRequest(String(v.url), { tenant: v.tenant }), { ...fields, days: numFlag('days', 1, 3650) ?? 7,
-      errors: !!v.errors, errorHours: numFlag('error-hours', 1, 24 * 31) ?? 24, traceField: v['trace-field'], errorField: v['error-field'],
+      errors: !!v.errors, errorHours: Math.round(numFlag('error-hours', 1, 24 * 31) ?? 24), traceField: v['trace-field'], errorField: v['error-field'],
       errorService: v['error-service'], errorLevel: v['error-level'], errorMatch: v['error-match'], host: v.host, hostField: v['host-field'],
       maxRows: numFlag('max-rows', 1, 10_000_000), log: (m) => console.error(m) });
     await writeFetched(rows, errors);

@@ -94,12 +94,13 @@ function basisOf(b, hideServices) {
   if (!b || typeof b !== 'object') return undefined;
   const given = Array.isArray(b.services) ? b.services : [];
   const services = given.filter((/** @type {unknown} */ x) => typeof x === 'string' && NAME.test(x)).slice(0, 10);
-  const dropped = Math.min(given.length, 50) - services.length;
+  // names left out as invalid, also from an earlier pass (the allow-list runs more than once: idempotent)
+  const dropped = Math.min(50, Math.max(0, Math.min(given.length, 50) - services.length) + (int1(b.servicesNotShown, 50) ?? 0));
   const count = int1(b.serviceCount, 50);
   const lf = typeof b.levelField === 'string' && NAME.test(b.levelField) ? b.levelField : undefined;
   const bool = (/** @type {unknown} */ x) => (typeof x === 'boolean' ? x : undefined);
   const out = pick({
-    distinct5xx: bool(b.distinct5xx), doubled: bool(b.doubled), accessFilter: bool(b.accessFilter),
+    distinct5xx: bool(b.distinct5xx), doubled: bool(b.doubled), doubleCheck: bool(b.doubleCheck), accessFilter: bool(b.accessFilter),
     level: ['error', 'warn', 'any', 'pattern'].includes(b.level) ? b.level : undefined,
     levelField: lf && hideServices && !LEVEL_FIELDS.has(lf.toLowerCase()) ? 'level' : lf,
     ...(hideServices ? { serviceCount: services.length + Math.max(0, dropped) || count }
@@ -127,12 +128,19 @@ export function errorsNote(x, o = {}) {
   // per endpoint: distinct trace ids where errors5xx < records5xx, records elsewhere
   const eps = (Array.isArray(x.endpoints) ? x.endpoints : []).filter((/** @type {any} */ e) => e.records5xx != null && e.errors5xx != null);
   const nd = eps.filter((/** @type {any} */ e) => e.errors5xx < e.records5xx).length;
-  const doubled = b.doubled ?? (nd > 0 || !!x.twinTraces || !!x.doubleRecords?.doubled);
+  // two signals, kept apart: twins (two records of one request seen in the traces) and the double-record check
+  // (5xx records vs distinct trace ids over the last hour; it still fires when --access-filter did not help)
+  const twinsSeen = b.doubled ?? (nd > 0 || !!x.twinTraces);
+  const check = b.doubleCheck ?? !!x.doubleRecords?.doubled;
+  const doubled = twinsSeen || check;
   const why = x.basis ? 'two records per failed request' : 'some failed requests had two records';
-  const basis5xx = b.accessFilter && doubled ? '5xx here = 5xx records that pass --access-filter (one per request).'
-    : nd && nd === eps.length ? `5xx here = distinct trace ids (${why}).`
-      : nd ? `5xx here = distinct trace ids for ${n(nd)} of ${n(eps.length)} endpoints (${why}), 5xx records for the others.`
-        : !eps.length && b.distinct5xx ? `5xx here = distinct trace ids (${why}).` : '5xx here = 5xx records.';
+  const distinctAll = nd && nd === eps.length;
+  const basis5xx = b.accessFilter && check ? '5xx here = 5xx records that pass --access-filter; the double-record check still saw about two records per request, so these counts and the Server errors table may be about doubled — check the filter.'
+    : b.accessFilter ? '5xx here = 5xx records that pass --access-filter (one per request).'
+      : distinctAll ? `5xx here = distinct trace ids (${why}).`
+        : nd ? `5xx here = distinct trace ids for ${n(nd)} of ${n(eps.length)} endpoints (${why}), 5xx records for the others.`
+          : !eps.length && b.distinct5xx ? `5xx here = distinct trace ids (${why}).`
+            : doubled ? '5xx here = 5xx records; with two records per request these counts may be about doubled too.' : '5xx here = 5xx records.';
   const tw = Number(x.twinTraces) || 0;
   return [
     `Error records in the same traces as the 5xx responses${hours ? `, last ${hours} h` : ''}${b.tracesPerEndpoint ? ` (up to ${n(b.tracesPerEndpoint)} traces per endpoint)` : ''}${lvl || svc ? `; ${[lvl, svc].filter(Boolean).join(', ')}` : ''}.`,

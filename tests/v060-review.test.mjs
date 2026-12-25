@@ -9,6 +9,7 @@ import { collectVlErrors, fetchVictoriaLogs } from '../src/adapters/vlogs.mjs';
 import { buildQuery, queryText } from '../src/adapters/elasticsearch.mjs';
 import { pickKibanaDuration } from '../src/adapters/kibana.mjs';
 import { guessUnit, knownUnit } from '../src/duration.mjs';
+import { errorsAllowList } from '../src/envelope.mjs';
 
 const BIN = new URL('../bin/api-dead-ends.mjs', import.meta.url).pathname;
 /** run the CLI without blocking the event loop (a fake server may run in this process) */
@@ -158,19 +159,27 @@ test('--errors: 5xx = distinct trace ids only for doubled records without --acce
   const plain = await collectErrors(esErr([], { twin: false }), { ...ES });
   assert.equal(plain.endpoints[0].errors5xx, 8, 'no twins, no doubling: every 5xx record is a request (retries share a trace id)');
   assert.match(plain.note, /5xx = 5xx records/);
-  assert.deepEqual(plain.basis, { distinct5xx: false, doubled: false, accessFilter: false, level: plain.basis.level, ...(plain.basis.levelField ? { levelField: plain.basis.levelField } : {}), tracesPerEndpoint: 300, hours: plain.basis.hours });
+  assert.deepEqual(plain.basis, { distinct5xx: false, doubled: false, doubleCheck: false, accessFilter: false, level: plain.basis.level, ...(plain.basis.levelField ? { levelField: plain.basis.levelField } : {}), tracesPerEndpoint: 300, hours: plain.basis.hours });
   assert.ok(Number.isInteger(plain.basis.hours) && plain.basis.hours >= 1);
   const doubled = await collectErrors(esErr([], { twin: false }), { ...ES, doubled: true });
   assert.equal(doubled.endpoints[0].errors5xx, 4);
   assert.match(doubled.note, /5xx = distinct trace ids/);
   assert.equal(doubled.basis.distinct5xx, true);
-  assert.equal(doubled.basis.doubled, true);
+  assert.equal(doubled.basis.doubled, false, 'no twins seen');
+  assert.equal(doubled.basis.doubleCheck, true, 'the double-record check fired');
   const twin = await collectErrors(esErr([]), { ...ES });
   assert.equal(twin.endpoints[0].errors5xx, 4);
   const filtered = await collectErrors(esErr([]), { ...ES, accessFilter: 'message.keyword:"Request"', doubled: true });
-  assert.equal(filtered.endpoints[0].errors5xx, 8, '--access-filter already keeps one record per request');
+  assert.equal(filtered.endpoints[0].errors5xx, 8, 'with --access-filter the 5xx records are counted');
   assert.equal(filtered.endpoints[0].records5xx, 8);
   assert.equal(filtered.basis.accessFilter, true);
+  assert.equal(filtered.basis.doubleCheck, true);
+  // the check fired although the filter was set: the note must not promise one record per request
+  const fnote = errorsAllowList(filtered).note;
+  assert.doesNotMatch(fnote, /one per request/);
+  assert.match(fnote, /double-record check still saw about two records per request, so these counts and the Server errors table may be about doubled — check the filter/);
+  const ok = await collectErrors(esErr([]), { ...ES, accessFilter: 'message.keyword:"Request"' });
+  assert.match(errorsAllowList(ok).note, /5xx records that pass --access-filter \(one per request\)/);
   assert.equal(filtered.basis.distinct5xx, false);
   assert.equal(twin.basis.doubled, true, 'twins: records are doubled');
 });

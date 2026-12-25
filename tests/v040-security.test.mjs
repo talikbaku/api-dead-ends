@@ -86,7 +86,7 @@ test('--errors (VictoriaLogs): error level only when a level field exists', asyn
   assert.equal(r.fields.level, 'level');
   assert.match(r.note, /level = error/);
   assert.match(r.note, /any service/);
-  assert.deepEqual(r.basis, { distinct5xx: false, doubled: false, accessFilter: false, level: 'error', levelField: 'level', tracesPerEndpoint: 300, hours: 24 });
+  assert.deepEqual(r.basis, { distinct5xx: false, doubled: false, doubleCheck: false, accessFilter: false, level: 'error', levelField: 'level', tracesPerEndpoint: 300, hours: 24 });
 });
 
 test('--errors (VictoriaLogs): without a level field, only error-looking messages', async () => {

@@ -570,3 +570,29 @@ test('report.md prints notes up to 2,000 characters', () => {
   const md = toMarkdown(r, { errors: { note: 'x'.repeat(1990) + 'END', endpoints: [{ method: 'GET', path: '/a', errors5xx: 1, messages: [] }] } });
   assert.ok(md.includes('xEND'));
 });
+
+// ---------- round 8 ----------
+
+test('error-text note: doubled records counted as records (no filter) say the counts may be doubled too', () => {
+  const ep = { method: 'GET', path: '/a', errors5xx: 8, records5xx: 8 };
+  const fg = errorsAllowList({ basis: { doubled: false, doubleCheck: true, accessFilter: false, distinct5xx: false }, endpoints: [ep] });
+  assert.match(fg.note, /5xx here = 5xx records; with two records per request these counts may be about doubled too\./);
+  assert.match(fg.note, /Server errors table counts records/);
+  const fh = errorsAllowList({ doubleRecords: { doubled: true, records5xx: 10, traces: 5 }, endpoints: [ep] });
+  assert.match(fh.note, /may be about doubled too/);
+});
+
+test('allow-list is idempotent: a second pass keeps "N services" and "and N more"', () => {
+  const services = Array.from({ length: 20 }, (_, i) => (i < 17 ? `svc${i}` : `bad name ${i}`));
+  const j = { basis: { level: 'error', services }, endpoints: [] };
+  const once = errorsAllowList(j, { includeTexts: true });
+  assert.match(once.note, /services svc0, svc1, svc2 and 17 more\./);
+  assert.match(errorsAllowList(once, { includeTexts: true }).note, /and 17 more\./);
+  assert.match(errorsAllowList(once, { hideServices: true }).note, /20 services\./);
+  assert.match(errorsAllowList(errorsAllowList(j, { hideServices: true }), { includeTexts: true }).note, /20 services\./);
+});
+
+test('report.html: the double-record warning does not tell you to add a filter you already used', () => {
+  const html = toHtml(classify([], { title: 't', version: '1', base: '', ops: [] }), {});
+  assert.ok(html.includes('(D.errors.doubleRecords.accessFilter ? S.doubledFilter : S.doubled)') && html.includes('even with --access-filter'));
+});
