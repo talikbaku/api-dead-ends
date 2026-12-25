@@ -173,6 +173,41 @@ export function timelineStep(hours) {
 }
 
 /**
+ * Two records per failed request? 5xx records against distinct trace ids in one window (counts only).
+ * At ≥ 1.8 records per trace id (and at least 20 records) the 5xx in the usage table are about doubled.
+ * @param {number} docs @param {number} traces @param {{ accessFilter?: string, hint?: string }} [o]
+ */
+export function doubleRecordWarning(docs, traces, o = {}) {
+  const d = Number(docs) || 0, t = Number(traces) || 0;
+  const ratio = t ? d / t : 0;
+  const doubled = d >= 20 && t > 0 && ratio >= 1.8;
+  const hint = o.hint || `--access-filter 'message.keyword:"<the text of the access record>"'`;
+  const warning = !doubled ? null : o.accessFilter
+    ? `WARNING: even with --access-filter, the last hour has ${d} 5xx records for ${t} distinct trace ids (${ratio.toFixed(1)} per request). Check that the filter keeps exactly one record per request.`
+    : `WARNING: the last hour has ${d} 5xx records for ${t} distinct trace ids (${ratio.toFixed(1)} per request): these logs seem to write two records per failed request, so 5xx in the usage table are about doubled. Keep one record per request with ${hint} (docs/MORE.md, "Two records per request").`;
+  return { window: 'last 1 h', records5xx: d, traces: t, ratio: Math.round(ratio * 100) / 100, doubled, ...(o.accessFilter ? { accessFilter: true } : {}), warning };
+}
+
+/**
+ * Elasticsearch / Kibana: one size-0 query over the last hour (5xx records with a trace id, and their distinct trace ids).
+ * @param {(body: any) => Promise<any>} search
+ * @param {{ service?: string, serviceField?: string, statusField: string, timeField: string, traceField: string, accessFilter?: string, excludeFilter?: string }} o
+ */
+export async function checkDoubleRecords(search, o) {
+  const access = filterClause(o.accessFilter), exclude = filterClause(o.excludeFilter);
+  const r = await search({
+    size: 0, track_total_hits: true,
+    query: { bool: { filter: [
+      { range: { [o.timeField]: { gte: 'now-1h' } } }, ...(o.service ? [{ match_phrase: { [o.serviceField || 'service.name']: o.service } }] : []),
+      { range: { [o.statusField]: { gte: 500 } } }, { exists: { field: o.traceField } }, ...(access ? [access] : []),
+    ], must_not: exclude ? [exclude] : [] } },
+    aggs: { u: { cardinality: { field: o.traceField } } },
+  });
+  const total = r?.hits?.total;
+  return doubleRecordWarning(typeof total === 'object' ? total?.value : total, r?.aggregations?.u?.value, { accessFilter: o.accessFilter });
+}
+
+/**
  * @param {(body: any) => Promise<any>} search
  * @param {{ service?: string, serviceField?: string, methodField: string, pathField: string, statusField: string, timeField: string,
  *   traceField: string, errorField: string, hours?: number, top?: number, excludeFilter?: string, accessFilter?: string, keep?: string[], rawPath?: boolean,

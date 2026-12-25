@@ -211,10 +211,13 @@ Turns saved responses into a usage table (method,path,calls,first_seen,last_seen
   --preset / --map / field flags as for query`,
   fetch: `api-dead-ends fetch elasticsearch --url URL --index P [--service S] [--days N] [--spec F] [--daily] [-o usage.csv]
 Pulls the usage table straight from Elasticsearch/OpenSearch with a read-only key in ES_API_KEY. 3-hour windows, split on timeout.
-api-dead-ends fetch kibana --url "<Kibana Discover URL>" --service S [--days N] [--daily|--hourly] [--spec F] [--exclude-filter Q] [--errors errors.json] [-o usage.csv]
+api-dead-ends fetch kibana --url "<Kibana Discover URL>" --service S [--days N] [--daily|--hourly] [--spec F] [--access-filter Q] [--exclude-filter Q] [--errors errors.json] [-o usage.csv]
 Only a browser login to Kibana? A browser opens, you log in, and the tool runs the same read-only aggregation through
 Kibana's Dev Tools proxy with your session (needs Playwright). Nothing is saved to disk. Fields are detected per service.
   --hourly           one row per hour → "What changed today" (today vs the same hours on previous days)
+  --access-filter Q  keep only access records, e.g. 'message.keyword:"Request"': for logs that write two records per
+                     failed request (the export warns when 5xx records outnumber trace ids about 2:1 in the last hour)
+  --exclude-filter Q drop records that duplicate a request, e.g. 'message.keyword:"<the duplicate message>"'
   --errors F         also save error texts behind the top 5xx endpoints (same traces, last --error-hours 24; IDs masked)
   --error-service S  only error texts from these services   --error-level any   no level filter
 api-dead-ends fetch victorialogs --url http://<victoria-logs>:9428 [--service S] [--days 7] [--daily|--hourly] [--errors errors.json] [-o usage.csv]

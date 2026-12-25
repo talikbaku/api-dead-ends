@@ -2,8 +2,12 @@
 // --error-count, hour vs minute granularity. Synthetic data only (invented paths, trace ids and messages).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collectErrors, traceKind, keepPoints, timelineStep } from '../src/adapters/errortexts.mjs';
-import { collectVlErrors } from '../src/adapters/vlogs.mjs';
+import { spawnSync } from 'node:child_process';
+import { collectErrors, traceKind, keepPoints, timelineStep, doubleRecordWarning, checkDoubleRecords } from '../src/adapters/errortexts.mjs';
+import { collectVlErrors, fetchVictoriaLogs } from '../src/adapters/vlogs.mjs';
+
+const BIN = new URL('../bin/api-dead-ends.mjs', import.meta.url).pathname;
+const cli = (...args) => spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8' });
 
 const T1 = '4bf92f3577b34da6a3ce929d0e0e4736', T2 = '00f067aa0ba902b74bf92f3577b34da6', T3 = '7a1c2e9b5d3f4a6b8c0d1e2f3a4b5c6d';
 const ES = { methodField: 'method', pathField: 'path', statusField: 'status', timeField: '@timestamp', traceField: 'trace_id', errorField: 'error.message', rawPath: true };
@@ -137,4 +141,50 @@ test('timeline helpers: step grows with the window, only non-zero points, busies
   assert.deepEqual([timelineStep(24), timelineStep(72), timelineStep(500), timelineStep(744)], [1, 5, 15, 60]);
   assert.deepEqual(keepPoints([['2026-03-10T09:15:00Z', 1], ['2026-03-10T09:14:00Z', 3], ['x', 5], ['2026-03-10T09:16:00Z', 0]]), [['2026-03-10T09:14', 3], ['2026-03-10T09:15', 1]]);
   assert.deepEqual(keepPoints([['2026-03-10T09:15', 1], ['2026-03-10T09:14', 3], ['2026-03-10T09:16', 2]], 2), [['2026-03-10T09:14', 3], ['2026-03-10T09:16', 2]]);
+});
+
+// ---------- 2. two records per request: a warning ----------
+
+test('doubleRecordWarning: ≥ 1.8 records per trace id (and enough records) → a warning with the fix; counts only', () => {
+  const w = doubleRecordWarning(410, 205);
+  assert.equal(w.doubled, true);
+  assert.equal(w.ratio, 2);
+  assert.match(w.warning, /^WARNING: the last hour has 410 5xx records for 205 distinct trace ids \(2\.0 per request\)/);
+  assert.match(w.warning, /--access-filter/);
+  assert.equal(doubleRecordWarning(300, 280).warning, null, 'one record per request');
+  assert.equal(doubleRecordWarning(12, 6).warning, null, 'too few records to tell');
+  assert.match(doubleRecordWarning(410, 205, { accessFilter: 'kind:access' }).warning, /even with --access-filter/);
+});
+
+test('checkDoubleRecords (Elasticsearch / Kibana): one size-0 query over the last hour, with the filters', async () => {
+  const bodies = [];
+  const r = await checkDoubleRecords(async (b) => { bodies.push(b); return { hits: { total: { value: 64 } }, aggregations: { u: { value: 32 } } }; },
+    { service: 'gateway', statusField: 'status', timeField: '@timestamp', traceField: 'trace_id', excludeFilter: 'message:"retry"' });
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].size, 0);
+  assert.equal(bodies[0].track_total_hits, true);
+  assert.deepEqual(bodies[0].query.bool.filter[0], { range: { '@timestamp': { gte: 'now-1h' } } });
+  assert.deepEqual(bodies[0].query.bool.must_not, [{ match_phrase: { message: 'retry' } }]);
+  assert.equal(r.doubled, true);
+  assert.equal(r.records5xx, 64);
+});
+
+test('fetch victorialogs: a doubled 5xx count is reported, and errors.json carries it (counts only)', async () => {
+  const NOW = Date.parse('2026-03-10T12:30:00Z');
+  const logs = [];
+  const req = async (path, params) => {
+    if (path.endsWith('field_names')) return JSON.stringify({ values: ['method', 'path', 'status', 'trace_id'].map((value) => ({ value, hits: 9 })) });
+    if (params.query.includes('count_uniq(trace_id) u')) return JSON.stringify({ n: '120', u: '60' }) + '\n';
+    if (params.query.includes('count() e5')) return JSON.stringify({ method: 'GET', path: '/api/orders', e5: '4', e5u: '2', traces: '[]' }) + '\n';
+    return JSON.stringify({ method: 'GET', path: '/api/orders', status: '200', calls: '5' }) + '\n';
+  };
+  const r = await fetchVictoriaLogs(req, { days: 1, now: NOW, errors: true, errorLevel: 'any', log: (s) => logs.push(s) });
+  assert.ok(logs.some((l) => /^WARNING: the last hour has 120 5xx records for 60 distinct trace ids/.test(l)), logs.join('\n'));
+  assert.deepEqual(r.errors.doubleRecords, { window: 'last 1 h', records5xx: 120, traces: 60, ratio: 2, doubled: true });
+});
+
+test('fetch kibana --help lists --access-filter', () => {
+  const r = cli('fetch', '--help');
+  assert.match(r.stdout, /fetch kibana[^\n]*--access-filter/);
+  assert.match(r.stdout, /--access-filter Q\s+keep only access records/);
 });

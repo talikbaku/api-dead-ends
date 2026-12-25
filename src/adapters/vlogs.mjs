@@ -4,7 +4,7 @@
 // (gateway access logs: Kong, APISIX, nginx, Envoy, OpenTelemetry names), so no preset is needed.
 // IDs (UUIDs, numbers) are folded on the server; the rest of the path templating happens here.
 
-import { maskText, goodTraceId, traceKind, keepPoints, timelineStep, TWIN_MS } from './errortexts.mjs';
+import { maskText, goodTraceId, traceKind, keepPoints, timelineStep, doubleRecordWarning, TWIN_MS } from './errortexts.mjs';
 import { templatePath } from '../template.mjs';
 import { cleanText } from '../usage.mjs';
 import { UNSAFE } from '../textsafe.mjs';
@@ -133,6 +133,20 @@ export async function fetchVictoriaLogs(request, o) {
     }
   }
 
+  // 1c. two records per failed request? 5xx records against distinct trace ids in the last hour (counts only)
+  /** @type {any} */
+  let doubleRecords = null;
+  if (F.traceField) {
+    try {
+      const dq = `${base} ${fq(F.statusField)}:>=500 ${fq(F.traceField)}:* | stats count() n, count_uniq(${fq(F.traceField)}) u`;
+      const j = parseLines(await request('/select/logsql/query', { query: dq, start: iso(now - 3600e3), end: iso(now) }))[0];
+      if (j && j.n != null && j.u != null) {
+        doubleRecords = doubleRecordWarning(Number(j.n), Number(j.u), { accessFilter: o.accessFilter, hint: "--access-filter '<LogsQL filter that matches only the access records>'" });
+        if (doubleRecords.warning) log(plain(doubleRecords.warning));
+      }
+    } catch { /* optional */ }
+  }
+
   // 2. usage, one day at a time
   const m = fq(F.methodField), p = fq(F.pathField), s = fq(F.statusField);
   const bucket = o.hourly ? '_time:1h, ' : o.daily ? '_time:1d, ' : '';
@@ -179,7 +193,8 @@ export async function fetchVictoriaLogs(request, o) {
       catch (e) { log(`Error texts skipped: ${plain(String(/** @type {Error} */ (e).message)).slice(0, 200)}`); }
     }
   }
-  return { rows, truncated, fields: F, errors };
+  if (errors && doubleRecords?.doubled) errors.doubleRecords = (({ warning, ...x }) => x)(doubleRecords); // eslint-disable-line no-unused-vars
+  return { rows, truncated, fields: F, errors, doubleRecords };
 }
 
 /**

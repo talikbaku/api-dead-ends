@@ -7,7 +7,7 @@
 
 import { loadPlaywright, PLAYWRIGHT_HINT } from '../probe.mjs';
 import { collect } from './elasticsearch.mjs';
-import { collectErrors, pickErrorFields, pickLevelField, ERROR_FIELD_CANDIDATES } from './errortexts.mjs';
+import { collectErrors, pickErrorFields, pickLevelField, checkDoubleRecords, ERROR_FIELD_CANDIDATES } from './errortexts.mjs';
 
 const HDR = { 'kbn-xsrf': 'true', 'content-type': 'application/json', 'x-elastic-internal-origin': 'Kibana' };
 const CANDIDATES = {
@@ -64,7 +64,7 @@ export async function fetchKibana(o) {
     };
     // Pick fields that this service actually fills (counts only, no documents).
     const svcField = o.serviceField || 'service.name';
-    const cand = [...new Set(Object.values(CANDIDATES).flat())].filter((n) => agg.has(n) || agg.has(`${n}.keyword`));
+    const cand = [...new Set([...Object.values(CANDIDATES).flat(), ...ERROR_FIELD_CANDIDATES])].filter((n) => agg.has(n) || agg.has(`${n}.keyword`));
     const probe = await search({ size: 0, query: { bool: { filter: [{ match_phrase: { [svcField]: o.service } }, { range: { [timeField]: { gte: `now-${o.days ?? 15}d` } } }] } },
       aggs: { has: { filters: { filters: Object.fromEntries(cand.map((n) => [n, { exists: { field: n } }])) } } } });
     const cnt = new Map(Object.entries(probe.aggregations.has.buckets).map(([n, b]) => [n, /** @type {any} */ (b).doc_count]));
@@ -73,6 +73,16 @@ export async function fetchKibana(o) {
     const F = { methodField: pick('method', o.methodField), pathField: pick('path', o.pathField), statusField: pick('status', o.statusField) };
     if (!F.pathField) throw new Error(`no path field found for service "${o.service}" — pass --path-field`);
     log(`Fields: ${F.methodField} · ${F.pathField} · ${F.statusField}`);
+    // Two records per failed request? (counts only; never stops the export)
+    /** @type {any} */
+    let doubleRecords = null;
+    const tf = o.traceField || pickErrorFields(agg, cnt).traceField;
+    if (tf && F.statusField) {
+      try {
+        doubleRecords = await checkDoubleRecords(search, { service: o.service, serviceField: svcField, statusField: String(F.statusField), timeField, traceField: tf, accessFilter: o.accessFilter, excludeFilter: o.excludeFilter });
+        if (doubleRecords.warning) log(doubleRecords.warning);
+      } catch { /* optional */ }
+    }
     const res = await collect(search, { ...o, ...F, serviceField: svcField, timeField, days: o.days ?? 15, onProgress: log, rawPath: /http\.route/.test(String(F.pathField)) });
     /** @type {any} */
     let errors = null;
@@ -96,7 +106,8 @@ export async function fetchKibana(o) {
       // the usage table is the main result: a failure here must not lose it
       log(`Error texts skipped: ${String(/** @type {Error} */ (e).message).split('\n')[0].slice(0, 200)}`);
     }
-    return { ...res, errors };
+    if (errors && doubleRecords?.doubled) errors.doubleRecords = (({ warning, ...x }) => x)(doubleRecords); // eslint-disable-line no-unused-vars
+    return { ...res, errors, doubleRecords };
   } finally {
     await browser.close();
   }
