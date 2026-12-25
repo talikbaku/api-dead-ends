@@ -286,10 +286,13 @@ async function callTool(name, a = {}) {
       serverErrors: r.serverErrors.slice(0, top).map(ep),
       errorsBelowThreshold: r.errorsBelow.slice(0, top).map(ep),
       clientErrors: r.clientErrors.slice(0, top).map((e) => ({ method: e.method, path: e.path, calls: e.calls, errors4xx: e.errors4xx, share4xxPct: share(e.errors4xx, e.calls), status: Object.fromEntries(e.status) })),
-      possiblyUndocumented: r.ambiguous.slice(0, top),
-      shadow: r.shadow.slice(0, top).map((e) => ({ method: e.method, path: e.path, calls: e.calls, kind: e.kind })),
-      notSeen: r.endpoints.filter((e) => e.class === 'not_seen').slice(0, top).map((e) => ({ ...ep(e), periodicHint: e.periodicHint })),
-      deprecatedInUse: r.endpoints.filter((e) => e.class === 'deprecated_in_use').slice(0, top).map(ep),
+      // without a spec there is nothing to be undocumented, not seen or deprecated: the keys are left out, not empty
+      ...(r.api.trafficOnly ? {} : {
+        possiblyUndocumented: r.ambiguous.slice(0, top),
+        shadow: r.shadow.slice(0, top).map((e) => ({ method: e.method, path: e.path, calls: e.calls, kind: e.kind })),
+        notSeen: r.endpoints.filter((e) => e.class === 'not_seen').slice(0, top).map((e) => ({ ...ep(e), periodicHint: e.periodicHint })),
+        deprecatedInUse: r.endpoints.filter((e) => e.class === 'deprecated_in_use').slice(0, top).map(ep),
+      }),
       ...(a.e2e ? { e2e: e2eCoverage(classify(rows, spec, { ...cOpt, days: a.days }), { ignore: e2eIgnore(a.e2eIgnore) }) } : {}),
       ...(folded.length ? { folded: folded.slice(0, top) } : {}),
       excludedToday: excluded(win),

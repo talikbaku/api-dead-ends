@@ -178,7 +178,7 @@ export function classify(rows, spec, opt = {}) {
     if (x.dur5xx) /** @type {any} */ (x).took5xx = summarizeDur(x.dur5xx);
   }
   /** @type {any[]} */
-  const with5xx = [...endpoints, ...shadow.filter((x) => /** @type {any} */ (x).errors5xx > 0).map((x) => Object.assign(x, { undocumented: true }))];
+  const with5xx = [...endpoints, ...shadow.filter((x) => /** @type {any} */ (x).errors5xx > 0).map((x) => (spec.trafficOnly ? x : Object.assign(x, { undocumented: true })))];
   const serverErrors = with5xx
     .filter((e) => overThreshold(e.errors5xx, e.calls, { errorShare: ERR_SHARE, errorMin: ERR_MIN, errorCount: ERR_COUNT }))
     .sort((a, b) => b.errors5xx / b.calls - a.errors5xx / a.calls);

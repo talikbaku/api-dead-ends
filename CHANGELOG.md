@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.6.0)
+## Unreleased
 
 - **Two records per failed request, error texts:** `--errors` now applies `--access-filter` and `--exclude-filter` to the 5xx query and to the check for reused trace ids (before, `fetch kibana --errors` ignored them). A trace id with exactly two records of one request — same path, same status, at most 5 s apart — is read once, and its error text is taken from the record that has the error field; before, such texts were dropped together with every record that had a status. Any other trace id with several records is still skipped (a resent `traceparent` still cannot pull other requests' logs in); with `--access-filter`, two records that pass the filter count as two requests. The 5xx count per endpoint in `errors.json` is the number of distinct trace ids (`records5xx` keeps the record count). Elasticsearch/Kibana and VictoriaLogs.
 - **Two records per failed request, a warning:** `fetch kibana` and `fetch victorialogs` compare 5xx records with distinct trace ids over the last hour (one count-only query) and warn at 1.8 or more records per request, suggesting `--access-filter`; `errors.json` keeps the counts (`doubleRecords`) and the report shows them with the error texts. `fetch kibana --help` now lists `--access-filter` and `--exclude-filter`.
@@ -8,7 +8,7 @@
 - **Reports without a spec:** `report --usage usage.csv` works without `--spec` (MCP `analyze_usage` / `write_report` without `spec` and `routes`): the endpoints come from the traffic, like `spec from-routes`, without preflight, scanner and 404-only paths. Labelled "traffic only, no spec"; undocumented, not-called and deprecated sections are left out; `--e2e`, `--baseline` and `--write-baseline` need a spec. `--words fold` without a spec folds a position only at 20 or more different words, so route names stay apart.
 - **5xx on undocumented paths** are listed under server errors (or below the threshold), marked "not in the spec", not only as a status in the undocumented table.
 - **`--error-count N`:** a server-error finding also at N or more 5xx whatever the share (off by default), for busy endpoints where many 5xx stay under 1%. Shown as "over by count"; `thresholds.errorCount` in report.json and the agent envelope; MCP `errorCount`.
-- **Hours and minutes:** "What changed today" calls the hour column "First hour with a jump" and labels a one-hour burst (at least 80% of today's 5xx in one hour, the next hour quiet again) "burst in one hour, not a trend". `errors.json` holds a 5xx timeline per endpoint (non-zero minutes only), and the report names the busiest few minutes, e.g. "86% of 5xx between 09:14 and 09:16 UTC". Not done: first and last 5xx time per hourly row in the usage table.
+- **Hours and minutes:** "What changed today" calls the hour column "First hour with a jump" and labels a one-hour burst (at least 80% of today's 5xx in one hour, the next hour quiet again) "burst in one hour, not a trend". `errors.json` holds a 5xx timeline per endpoint (non-zero minutes only), and the report names the busiest few minutes, e.g. "86% of 5xx between 09:14 and 09:16 UTC".
 - **Examples:** `scripts/make-examples.mjs` builds a synthetic hourly table with durations, an error-texts file and two reports (`examples/report`, `examples/report-no-spec`).
 
 ## 0.5.0 — 2026-12-17

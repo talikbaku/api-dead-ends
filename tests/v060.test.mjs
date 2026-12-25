@@ -386,7 +386,13 @@ test('specFromTraffic: operations from traffic, without noise or 404-only paths'
   for (const h of ['## Undocumented', '## Not called', '## Deprecated']) assert.ok(!md.includes(h), h);
   const html = toHtml(r, {});
   assert.ok(html.includes('"noSpec":true'));
-  assert.equal(dataOnlyReport(r).data.api.trafficOnly, true);
+  const env = dataOnlyReport(r).data;
+  assert.equal(env.api.trafficOnly, true);
+  for (const k of ['notSeen', 'shadow', 'deprecatedInUse', 'possiblyUndocumented']) assert.equal(k in env, false, k);
+  // an OTHER-method row stays out of the operations, but is not labelled "not in the spec" when there is no spec
+  const r2 = classify(parseUsage('method,path,calls,status\nGET,/api/a,100,200:100\nFOO,/api/a,50,500:50\n'), specFromTraffic(parseUsage('method,path,calls,status\nGET,/api/a,100,200:100\nFOO,/api/a,50,500:50\n')), { days: 1 });
+  assert.equal(r2.serverErrors[0].undocumented, undefined);
+  assert.doesNotMatch(toMarkdown(r2), /not in the spec/);
 });
 
 test('cli report without --spec: traffic only; spec-only flags refused', () => {
@@ -444,7 +450,7 @@ test('mcp analyze_usage without spec: traffic only; errorCount applies', async (
   const a = res[1].structuredContent.data;
   assert.equal(a.trafficOnly, true);
   assert.equal(a.totals.shadow, 0);
-  assert.equal(a.notSeen.length, 0);
+  for (const k of ['notSeen', 'shadow', 'deprecatedInUse', 'possiblyUndocumented']) assert.equal(k in a, false, `${k} left out, not empty`);
   assert.equal(a.serverErrors.length, 1);
   assert.ok(res[2].protocolError || res[2].isError, 'unknown argument refused');
   assert.equal(res[3].isError, true);

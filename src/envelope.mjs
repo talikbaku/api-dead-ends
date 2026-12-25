@@ -93,10 +93,13 @@ export function dataOnlyReport(r, extra = {}, opt = {}) {
     serverErrors: (r.serverErrors || []).map(brief),
     errorsBelow: (r.errorsBelow || []).map(brief),
     clientErrors: (r.clientErrors || []).map((/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors4xx: e.errors4xx, status: e.status })),
-    shadow: (r.shadow || []).map((/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, kind: e.kind })),
-    possiblyUndocumented: r.ambiguous || [],
-    notSeen: (r.endpoints || []).filter((/** @type {any} */ e) => e.class === 'not_seen').map((/** @type {any} */ e) => ({ method: e.method, path: e.path, periodicHint: e.periodicHint })),
-    deprecatedInUse: (r.endpoints || []).filter((/** @type {any} */ e) => e.class === 'deprecated_in_use').map(brief),
+    // without a spec there is nothing to be undocumented, not seen or deprecated: the keys are left out, not empty
+    ...(r.api?.trafficOnly ? {} : {
+      shadow: (r.shadow || []).map((/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, kind: e.kind })),
+      possiblyUndocumented: r.ambiguous || [],
+      notSeen: (r.endpoints || []).filter((/** @type {any} */ e) => e.class === 'not_seen').map((/** @type {any} */ e) => ({ method: e.method, path: e.path, periodicHint: e.periodicHint })),
+      deprecatedInUse: (r.endpoints || []).filter((/** @type {any} */ e) => e.class === 'deprecated_in_use').map(brief),
+    }),
     noise: { rows: r.totals?.noise ?? 0, requests: r.totals?.noiseRequests ?? 0 },
     spikes: extra.spikes || [],
     ...(extra.e2e ? { e2e: extra.e2e } : {}),
