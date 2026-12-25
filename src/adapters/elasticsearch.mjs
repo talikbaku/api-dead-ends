@@ -6,7 +6,8 @@
 import { esRanges, isUnit, knownUnit } from '../duration.mjs';
 
 /** Painless: the same templating as src/template.mjs (simplified: numbers, IDs with digits ≥ 6 chars, '@'; a Google-style
- * `<id>:<verb>` becomes `{id}:verb` when the verb is a plain word (letters first, ≤ 41 characters, not ID-like), else `{id}`). */
+ * `<id>:<verb>` becomes `{id}:verb` when the verb is a plain ASCII word (letters first, ≤ 24 characters, not ID- or token-like:
+ * no key prefix such as sk-, xox, AKIA, few case switches), else `{id}`; templatePath checks the verb again). */
 export const NORMALIZE_PAINLESS = `
   def d = doc[params.f];
   if (d.size() == 0) return;
@@ -32,14 +33,20 @@ export const NORMALIZE_PAINLESS = `
     if (keep || !idHead) { sb.append(seg); continue; }
     if (col <= 0) { sb.append('{id}'); continue; }
     String verb = seg.substring(col + 1);
-    boolean ok = verb.length() >= 1 && verb.length() <= 41 && Character.isLetter(verb.charAt(0));
-    boolean vdigit = false; boolean vat = false;
+    String lv = verb.toLowerCase();
+    char v0 = verb.length() > 0 ? verb.charAt(0) : (char) 48;
+    boolean ok = verb.length() >= 1 && verb.length() <= 24 && ((v0 >= (char) 97 && v0 <= (char) 122) || (v0 >= (char) 65 && v0 <= (char) 90));
+    boolean vdigit = false; int sw = 0;
     for (int i = 0; ok && i < verb.length(); i++) {
       char c = verb.charAt(i);
-      if (!(Character.isLetterOrDigit(c) || c == (char) 95 || c == (char) 45)) ok = false;
-      if (Character.isDigit(c)) vdigit = true;
+      boolean lo = c >= (char) 97 && c <= (char) 122; boolean up = c >= (char) 65 && c <= (char) 90; boolean dg = c >= (char) 48 && c <= (char) 57;
+      if (!(lo || up || dg || c == (char) 95 || c == (char) 45)) ok = false;
+      if (dg) vdigit = true;
+      if (i > 0) { char p = verb.charAt(i - 1); boolean plo = p >= (char) 97 && p <= (char) 122; boolean pup = p >= (char) 65 && p <= (char) 90; if ((plo && up) || (pup && lo)) sw++; }
     }
     if (ok && vdigit && verb.length() >= 6) ok = false;
+    if (ok && sw >= 4) ok = false;
+    if (ok && (lv.startsWith('sk-') || lv.startsWith('sk_') || lv.startsWith('pk-') || lv.startsWith('pk_') || lv.startsWith('rk_') || lv.startsWith('xox') || lv.startsWith('akia') || lv.startsWith('asia') || lv.startsWith('ghp_') || lv.startsWith('gho_') || lv.startsWith('ghs_') || lv.startsWith('glpat') || lv.startsWith('eyj') || lv.startsWith('aiza') || lv.startsWith('ya29'))) ok = false;
     sb.append(ok ? '{id}:' + verb : '{id}');
   }
   String r = sb.length() == 0 ? '/' : sb.toString();

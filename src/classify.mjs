@@ -282,7 +282,7 @@ export function ruleText(th) {
 }
 
 /** Debug, admin and infrastructure paths: worth a look when they answer 2xx. */
-export const RISKY = /(^|\/)(debug|actuator|admin|wp-(admin|login)|internal|metrics|env|config|\.env|\.git|phpinfo|console|swagger|api-docs|heapdump|trace|pprof|vars)(\/|$|\.)/i;
+export const RISKY = /(^|\/)(debug|actuator|admin|wp-(admin|login)|internal|metrics|env|config|\.env|\.git|phpinfo|console|swagger|api-docs|heapdump|trace|pprof|vars|server-status)(\/|$|\.)/i;
 
 /**
  * A word in the path sits on a parameter of this operation.

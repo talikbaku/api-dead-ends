@@ -1,15 +1,22 @@
 // @ts-check
 import { hideSegment } from './words.mjs';
+import { templatePath } from './template.mjs';
 // CI baseline: known shadow endpoints. CI fails only on new ones.
+
+/** Baselines from 0.6.0 on: verbs after `{id}:` are compared, words follow the 0.6.0 fold/hide rules. */
+export const BASELINE_SCHEMA = 2;
 
 /** @param {ReturnType<typeof import('./classify.mjs').classify>} r */
 export function makeBaseline(r) {
   return {
-    schemaVersion: 1,
+    schemaVersion: BASELINE_SCHEMA,
     shadow: r.shadow.map((s) => `${s.method} ${s.path}`).sort(),
     deprecatedInUse: r.endpoints.filter((e) => e.class === 'deprecated_in_use').map((e) => ({ key: `${e.method} ${e.path}`, calls: e.calls })),
   };
 }
+
+/** At most this many literal-position patterns per canonical key; beyond, the canonical key alone decides. */
+const MAX_MASKS = 64;
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
@@ -19,28 +26,38 @@ export function makeBaseline(r) {
 export function compareBaseline(r, base, opt = {}) {
   const failOn = new Set(opt.failOn ?? ['new-shadow']);
   const vocab = opt.vocab ?? new Set();
-  const known = new Set(base?.shadow ?? []);
-  // 1) Exact, or with every parameter name as {id} (0.5.0 baselines kept {id}; `{id}:<verb>` counts as {id}).
-  const knownParams = new Set([...known].map((b) => anyParam(String(b))));
+  // Baselines written before 0.6.0 (schemaVersion < 2): `7:run` was not templated, area names and risky words could
+  // be folded into {word}, and a Google-style verb was part of a bare {id}. Their keys are brought to today's form, they
+  // are compared with area/risky words as words, and a run's `{id}:verb` may match their bare {id} (one way).
+  const legacy = !(Number(base?.schemaVersion) >= BASELINE_SCHEMA);
+  const known = new Set((base?.shadow ?? []).map((/** @type {unknown} */ b) => (legacy ? upgradeKey(String(b)) : String(b))));
+  // 1) Exact, or with every parameter name as {id} (`{order_id}:cancel` = `{id}:cancel`; two verbs must be equal).
+  const knownParams = new Set([...known].map((b) => anyParam(b)));
   // 2) When hidden or folded words are involved (a {word} on either side): two keys match when every segment pair is
   // equal (also after percent-decoding) or, where either side has {word}, both hide to the same thing (--words hide
   // rules: spec words stay, others → {word}, first segment as hide treats it). Two literal segments never meet, so
   // /api/import → /api/export is still new. The cost of hiding: a {word} key also covers a new single-word sibling at
   // that position. Indexed by the canonical (all-hidden) key, then by which positions are literal: linear in practice.
-  /** @type {Map<string, Map<string, { items: string[][], cache: Map<string, Set<string>> }>>} */
+  /** @type {Map<string, { masks: Map<string, { items: string[][], cache: Map<string, Set<string>> }>, loose: boolean, word: boolean }>} */
   const index = new Map();
   for (const b of known) {
-    const x = segInfo(String(b), vocab);
-    const byMask = index.get(x.canon) || new Map(); index.set(x.canon, byMask);
-    const g = byMask.get(x.mask) || { items: [], cache: new Map() }; byMask.set(x.mask, g);
+    const x = segInfo(b, vocab, legacy);
+    const e = index.get(x.canon) || { masks: new Map(), loose: false, word: false }; index.set(x.canon, e);
+    if (x.mask.includes('0')) e.word = true;
+    let g = e.masks.get(x.mask);
+    if (!g) {
+      if (e.masks.size >= MAX_MASKS) { e.loose = true; continue; }
+      g = { items: [], cache: new Map() }; e.masks.set(x.mask, g);
+    }
     g.items.push(x.lits);
   }
   const anyWordMatch = (/** @type {string} */ k) => {
-    const x = segInfo(k, vocab);
-    const byMask = index.get(x.canon);
-    if (!byMask) return false;
+    const x = segInfo(k, vocab, legacy);
+    const e = index.get(x.canon);
+    if (!e) return false;
     const kWord = x.mask.includes('0');
-    for (const [maskB, g] of byMask) {
+    if (e.loose && (kWord || e.word)) return true;
+    for (const [maskB, g] of e.masks) {
       if (!kWord && !maskB.includes('0')) continue; // two literal keys: only exact matches (step 1)
       const both = [...x.mask].map((c, i) => (c === '1' && maskB[i] === '1' ? '1' : '0')).join('');
       let set = g.cache.get(both);
@@ -49,7 +66,8 @@ export function compareBaseline(r, base, opt = {}) {
     }
     return false;
   };
-  const isKnown = (/** @type {string} */ k) => known.has(k) || knownParams.has(anyParam(k)) || anyWordMatch(k);
+  const match = (/** @type {string} */ k) => known.has(k) || knownParams.has(anyParam(k)) || anyWordMatch(k);
+  const isKnown = (/** @type {string} */ k) => match(k) || (legacy && /\}:[^/]+/.test(k) && match(k.replace(/(\{(?!word\})[^{}/]+\}):[^/]+/g, '$1')));
   const newShadow = r.shadow.filter((s) => !isKnown(`${s.method} ${s.path}`));
   const prevDep = new Map((base?.deprecatedInUse ?? []).map((/** @type {any} */ d) => [d.key, d.calls]));
   const depGrowth = r.endpoints
@@ -59,37 +77,50 @@ export function compareBaseline(r, base, opt = {}) {
   return { fail, newShadow, depGrowth };
 }
 
+/** A key of a baseline from before 0.6.0 in today's form: `7:run` → `{id}:run`. @param {string} key */
+function upgradeKey(key) {
+  const sp = key.indexOf(' ');
+  if (sp < 0) return key;
+  return key.slice(0, sp + 1) + key.slice(sp + 1).split('/').map((seg) => {
+    const col = seg.indexOf(':');
+    if (col <= 0 || /^\{/.test(seg)) return seg;
+    const t = templatePath('/' + seg);
+    return t.startsWith('/{id}') ? t.slice(1) : seg;
+  }).join('/');
+}
+
 /**
  * Per key: the canonical (all-hidden) key, which segments are literal ('1') or carry {word} ('0'), and the decoded
- * literal segments. @param {string} key @param {Set<string>} vocab
+ * literal segments. @param {string} key @param {Set<string>} vocab @param {boolean} legacy
  */
-function segInfo(key, vocab) {
+function segInfo(key, vocab, legacy) {
   const dec = (/** @type {string} */ x) => { try { return decodeURIComponent(x); } catch { return x; } };
   const segs = anyParam(key).split('/');
   const mask = segs.map((x, i) => (i > 0 && x.includes('{word}') ? '0' : '1')).join('');
-  return { canon: canonKey(key, vocab), mask, lits: segs.map((x, i) => (mask[i] === '1' ? dec(x) : '')) };
+  return { canon: canonKey(key, vocab, legacy), mask, lits: segs.map((x, i) => (mask[i] === '1' ? dec(x) : '')) };
 }
 /** @param {string[]} lits @param {string} mask */
 const proj = (lits, mask) => lits.map((x, i) => (mask[i] === '1' ? x : '')).join('\u0000');
 
 /**
- * Canonical form of a "METHOD /path" key for baseline comparison.
- * @param {string} key @param {Set<string>} vocab @returns {string}
+ * Canonical form of a "METHOD /path" key for baseline comparison: every segment hidden, parameters as {id} (a verb
+ * after it kept as hiding left it).
+ * @param {string} key @param {Set<string>} vocab @param {boolean} [legacy] area names and risky words as words
+ * @returns {string}
  */
-export function canonKey(key, vocab) {
+export function canonKey(key, vocab, legacy = false) {
   const sp = key.indexOf(' ');
   const method = sp < 0 ? '' : key.slice(0, sp);
   let first = true;
   const path = (sp < 0 ? key : key.slice(sp + 1)).split('/').map((seg) => {
     if (!seg) return seg;
     const f = first; first = false;
-    const h = hideSegment(seg, vocab, f);
-    return /^\{[^{}/]+\}(:.*)?$/.test(h) && !h.startsWith('{word}') ? '{id}' : h;
+    return anyParam(hideSegment(seg, vocab, f, { legacy }));
   }).join('/');
   return `${method} ${path}`;
 }
 
-/** Key with every named path parameter (and `{param}:<verb>`) written as {id} ({word} stays: a folded word, not a parameter). @param {string} k */
+/** Key with every named path parameter written as {id}, a verb after it kept ({word} stays: a folded word). @param {string} k */
 function anyParam(k) {
-  return k.split('/').map((seg) => (/^\{[^{}/]+\}(:[^/]*)?$/.test(seg) && !seg.startsWith('{word}') ? '{id}' : seg)).join('/');
+  return k.split('/').map((seg) => seg.replace(/^\{(?!word\})[^{}/:]+\}(?=$|:)/, '{id}')).join('/');
 }

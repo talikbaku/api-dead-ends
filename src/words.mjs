@@ -53,6 +53,9 @@ export const AREA_NAMES = new Set(['api', 'apis', 'rest', 'graphql', 'gql', 'rpc
 export const RISKY_WORDS = new Set(['debug', 'actuator', 'env', 'config', 'console', 'trace', 'pprof', 'vars', 'heapdump', 'phpinfo', 'api-docs',
   'swagger', 'wp-admin', 'wp-login', '.env', '.git', 'server-status', 'admin', 'internal', 'metrics', 'robots.txt', 'favicon.ico', 'sitemap.xml', '.well-known']);
 
+/** Extensions kept after a risky word (`phpinfo.php`, `config.json`). */
+const RISKY_EXT = new Set([...COMMON_EXT, 'php', 'asp', 'aspx', 'jsp', 'cgi', 'ini', 'conf', 'env', 'bak', 'old', 'sql', 'log']);
+
 /** A word-ish part before an extension or a verb: letters, digits, `_`, `-`, at most 64 characters. */
 const PART = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -65,9 +68,10 @@ const PART = /^[A-Za-z0-9_-]{1,64}$/;
  * becomes `{word}`. Idempotent: hiding a hidden segment changes nothing.
  * The first segment of a path is also kept when it is a common area name (`api`, `admin`, `static` …).
  * @param {string} seg @param {Set<string>} vocab from specVocabulary() @param {boolean} [first] the first path segment
+ * @param {{ legacy?: boolean }} [o] legacy: area names and risky words are not kept (how 0.5.0 folded them)
  * @returns {string}
  */
-export function hideSegment(seg, vocab, first = false) {
+export function hideSegment(seg, vocab, first = false, o = {}) {
   if (!seg) return seg;
   if (seg === '{id}' || seg === '{word}') return seg;
   if (PARAM.test(seg)) return foreignParam(seg, vocab) ? '{id}' : seg;
@@ -77,10 +81,15 @@ export function hideSegment(seg, vocab, first = false) {
     try { d = decodeURIComponent(seg); } catch { return '{word}'; }
   }
   const low = d.toLowerCase();
-  if (first && AREA_NAMES.has(low)) return d;
-  // developer words that signal a risky path (debug, actuator, .env …) stay visible anywhere: they are a security
-  // signal, not customer text
-  if (RISKY_WORDS.has(low) || RISKY_WORDS.has(low.split('.')[0]) || (low.startsWith('.') && RISKY_WORDS.has(low))) return d;
+  if (!o.legacy) {
+    if (first && AREA_NAMES.has(low)) return d;
+    // developer words that signal a risky path (debug, actuator, .env …) stay visible anywhere: they are a security
+    // signal, not customer text — the whole segment, or `<risky>.<extension>` (phpinfo.php, config.json); anything
+    // else after a risky word is hidden (`admin.{word}`)
+    if (RISKY_WORDS.has(low)) return d;
+    const rm = /^([^.:]+)\.(.+)$/.exec(d);
+    if (rm && RISKY_WORDS.has(rm[1].toLowerCase())) return RISKY_EXT.has(rm[2].toLowerCase()) ? d : `${rm[1]}.{word}`;
+  }
   if (vocab.has(low)) return d === seg ? seg : d;
   if (/^v\d{1,3}$/i.test(d)) return seg;
   const parts = low.split(/[.:]/);
@@ -176,6 +185,8 @@ export function foldWords(rows, spec, opt = {}) {
       if (!s) return;
       s.forEach((seg, j) => {
         if (!seg || !isWord(seg)) return;
+        // never fold what --words hide keeps (area names as the first segment, risky words): fold and hide agree
+        if (hideSegment(seg, vocab, s.findIndex(Boolean) === j) !== '{word}') return;
         const k = `${rows[i].method} ${nf(rows[i])} ${s.map((x, q) => (q === j ? '\u0000' : x)).join('/')}`;
         const g = groups.get(k) || { values: new Set(), members: [] };
         g.values.add(seg.toLowerCase());

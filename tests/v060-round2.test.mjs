@@ -418,7 +418,7 @@ test('round 4 nits: /phpmyadmin_old is a scanner path, terminal says "no spec" o
 
 // ---------- round 5 ----------
 
-import { compareBaseline } from '../src/baseline.mjs';
+import { compareBaseline, makeBaseline } from '../src/baseline.mjs';
 
 test('baseline: {word} matches across parameter names, both ways ({tenant} vs {id})', () => {
   const run = (key) => ({ shadow: [{ method: 'GET', path: key.slice(4), calls: 1 }], endpoints: [] });
@@ -751,8 +751,8 @@ test('baseline matrix: 0.5.0 keys, show/fold/hide both ways, encoded spec words,
   assert.ok(both('GET /api/shops/{word}/orders', 'GET /api/{word}/{word}/orders'), 'fold ↔ hide');
   assert.ok(both('GET /v1/%68ealth/abc', 'GET /v1/%68ealth/abc'));
   assert.ok(both('GET /v1/%68ealth/abc', 'GET /v1/health/{word}'), 'an encoded spec word is that word');
-  assert.ok(both('POST /api/things/{id}', 'POST /api/things/{id}:archive'), '0.5.0 key vs a Google-style verb (fold)');
-  assert.ok(both('POST /api/things/{id}', 'POST /api/{word}/{id}:{word}'), '0.5.0 key vs a Google-style verb (hide)');
+  assert.ok(known('POST /api/things/{id}:archive', 'POST /api/things/{id}'), '0.5.0 key vs a Google-style verb (fold)');
+  assert.ok(known('POST /api/{word}/{id}:{word}', 'POST /api/things/{id}'), '0.5.0 key vs a Google-style verb (hide)');
   assert.ok(!known('GET /api/export', 'GET /api/import'), 'a new literal route next to a known one is still new');
   assert.ok(!known('GET /api/shops/{word}/refunds', 'GET /api/shops/{word}/orders'));
   assert.ok(!known('GET /api/{word}/{word}/{word}', 'GET /api/{word}/{word}/orders'), 'a {word} is never the spec word orders');
@@ -806,4 +806,78 @@ test('report.md under --data-only: the {word} hint says --data-only --words fold
   const r = classify(parseUsage('method,path,calls,status\nGET,/api/{word}/x,5,200:5\n'), /** @type {any} */ ({ title: 'S', version: '1', base: '', ops: [] }), { days: 1, words: 'hide' });
   const md = toMarkdown(r, { folded: [{ method: 'GET', pattern: '/api/{word}/x', values: 2, calls: 5 }], dataOnly: true, words: 'hide' });
   assert.match(md, /Pass `--data-only --words fold` \(or `show`\) to see them\./);
+});
+
+// ---------- round 13 ----------
+
+test('risky words keep only themselves or <risky>.<extension>; nothing after them leaks', () => {
+  const v = new Set();
+  for (const [seg, want] of [['debug.sk_live_51HxQpLmKz', 'debug.{word}'], ['env.acme-corp-prod', 'env.{word}'], ['admin.acme.com', 'admin.{word}'], ['%61dmin.acme', 'admin.{word}'],
+    ['trace.johnsmith', 'trace.{word}'], ['phpinfo.php', 'phpinfo.php'], ['config.json', 'config.json'], ['debug', 'debug'], ['.env', '.env'], ['server-status', 'server-status']]) assert.equal(hideSegment(seg, v), want, seg);
+  const r = classify(parseUsage('method,path,calls,status\nGET,/server-status,3,200:3\n'), /** @type {any} */ ({ title: 'S', version: '1', base: '', ops: [] }), { days: 1 });
+  assert.equal(/** @type {any} */ (r.shadow[0]).risky, true, '/server-status answering 2xx is flagged');
+});
+
+test('Elasticsearch {id}:<verb>: templatePath checks the verb again (tokens, non-ASCII, letter-only key prefixes)', () => {
+  for (const v of ['ghp_abcdefghijklmnop', 'AbCdEfGhIjKlMnOp', 'café', 'sk-proj-abcdefghij', 'xoxbabcdef', 'AKIAABCDEFGH', 'abcdefghijklmnopqrstuvwxyz']) assert.equal(templatePath(`/v1/orders/{id}:${v}`), '/v1/orders/{id}', v);
+  assert.equal(templatePath('/v1/orders/{id}:cancel'), '/v1/orders/{id}:cancel');
+  assert.equal(templatePath('/v1/orders/{id}:batchGet'), '/v1/orders/{id}:batchGet');
+});
+
+test('baseline: two verbs must be equal; schemaVersion 2; a 0.5.0 bare {id} matches a run verb one way; 7:run upgraded', () => {
+  const run = (key) => { const [method, path] = key.split(' '); return /** @type {any} */ ({ shadow: [{ method, path, calls: 1 }], endpoints: [] }); };
+  const v2 = (cur, old) => compareBaseline(run(cur), { schemaVersion: 2, shadow: [old] }).newShadow.length === 0;
+  const v1 = (cur, old) => compareBaseline(run(cur), { schemaVersion: 1, shadow: [old] }).newShadow.length === 0;
+  assert.ok(!v2('POST /api/things/{id}:purge', 'POST /api/things/{id}:archive'), 'archive ≠ purge');
+  assert.ok(!v1('POST /api/things/{id}:purge', 'POST /api/things/{id}:archive'));
+  assert.ok(v1('POST /api/things/{id}:archive', 'POST /api/things/{id}'), 'legacy: run verb vs bare {id}');
+  assert.ok(!v2('POST /api/things/{id}:archive', 'POST /api/things/{id}'), 'schema 2: a bare {id} is another route');
+  assert.ok(!v1('POST /api/things/{id}', 'POST /api/things/{id}:archive'), 'one way only');
+  assert.ok(v1('POST /api/things/{id}:run', 'POST /api/things/7:run'), '0.5.0 7:run → {id}:run');
+  assert.ok(v1('GET /healthz', 'GET /{word}') && v1('GET /zone/status', 'GET /{word}/status'), 'legacy: area words were folded then');
+  assert.ok(!v2('GET /healthz', 'GET /{word}'), 'schema 2: hide keeps healthz, so {word} is something else');
+  assert.equal(makeBaseline(/** @type {any} */ ({ shadow: [], endpoints: [] })).schemaVersion, 2);
+});
+
+test('fold never folds what hide keeps; 16 baseline × run word modes stay clean; new routes caught', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r13-'));
+  const rows = ['GET,/healthz,50,200:50', 'GET,/metrics,50,200:50', 'GET,/readyz,50,200:50', 'GET,/api/status,40,200:40', 'GET,/v1/x/debug,5,200:5', 'GET,/v1/x/config,5,200:5', 'GET,/v1/x/trace,5,200:5',
+    'GET,/api/shops/north-bakery/orders,20,200:20', 'GET,/api/shops/blue-kiosk/orders,20,200:20', 'GET,/api/shops/tiny-garden/orders,20,200:20', 'POST,/api/things/7:run,9,200:9', 'GET,/api/orders,100,200:100'];
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\n' + rows.join('\n') + '\n');
+  writeFileSync(join(dir, 's.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} } } }));
+  const fold = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1');
+  for (const p of ['`/healthz`', '`/metrics`', '`/api/status`', '`/v1/x/debug`', '`/v1/x/config`', '`/v1/x/trace`']) assert.ok(fold.stdout.includes(p), `fold keeps ${p}`);
+  assert.match(fold.stdout, /`\/v1\/x\/debug` \|[^\n]*debug\/admin path answering 2xx/);
+  const modes = { show: ['--words', 'show'], fold: [], hide: ['--words', 'hide'], dataOnly: ['--data-only', '--json'] };
+  for (const [m, args] of Object.entries(modes)) if (m !== 'dataOnly') assert.equal(cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--write-baseline', `b-${m}.json`, ...args).status, 0);
+  // a 0.5.0 baseline: no schemaVersion 2, area words folded, a raw 7:run, a bare {id} for the verb route
+  writeFileSync(join(dir, 'b-old.json'), JSON.stringify({ schemaVersion: 1, shadow: ['GET /{word}', 'GET /api/{word}', 'GET /v1/x/{word}', 'GET /api/shops/{word}/orders', 'POST /api/things/7:run'] }));
+  for (const b of ['show', 'fold', 'hide', 'old']) for (const [m, args] of Object.entries(modes)) {
+    const r = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', `b-${b}.json`, ...args);
+    assert.equal(r.status, 0, `baseline ${b}, run ${m}: ${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /NEW SHADOW/, `baseline ${b}, run ${m}`);
+  }
+  // still caught: a literal new route next to a known one, another verb
+  writeFileSync(join(dir, 'u2.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:100\nGET,/api/import,5,200:5\nPOST,/api/things/7:purge,3,200:3\n');
+  assert.equal(cli(dir, 'report', '--usage', 'u2.csv', '--spec', 's.json', '--days', '1', '--write-baseline', 'b2.json').status, 0);
+  writeFileSync(join(dir, 'u3.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:100\nGET,/api/export,5,200:5\nPOST,/api/things/7:archive,3,200:3\n');
+  const n = cli(dir, 'report', '--usage', 'u3.csv', '--spec', 's.json', '--days', '1', '--baseline', 'b2.json');
+  assert.equal(n.status, 1);
+  assert.match(n.stderr, /NEW SHADOW: GET \/api\/export/);
+  assert.match(n.stderr, /NEW SHADOW: POST \/api\/things\/\{id\}:archive/);
+});
+
+test('merging 20,000 messages stays fast; messageCount kept without texts and summed across mixed sections', () => {
+  const big = Array.from({ length: 400 }, (_, i) => ({ method: 'GET', path: '/a/{word}', errors5xx: 1, records5xx: 1, messages: Array.from({ length: 50 }, (_, k) => ({ text: `t${(i * 7 + k) % 900}`, count: 1 })), timeline: { stepMinutes: 1, points: [[`2026-03-01T10:${String(i % 60).padStart(2, '0')}`, 1]] } }));
+  const c0 = process.cpuUsage();
+  const r = errorsAllowList({ endpoints: big }, { includeTexts: true });
+  const d0 = process.cpuUsage(c0);
+  assert.ok((d0.user + d0.system) / 1000 < 500, `${(d0.user + d0.system) / 1000} ms CPU`);
+  assert.equal(r.endpoints.length, 1);
+  assert.equal(r.endpoints[0].messages.length, 8);
+  assert.equal(r.endpoints[0].timeline.points.length, 60);
+  const mixed = errorsAllowList({ endpoints: [{ method: 'GET', path: '/a', errors5xx: 1, messageCount: 4 }, { method: 'GET', path: '/a', errors5xx: 2, messages: [{ text: 'x', count: 2 }, { text: 'y', count: 1 }] }] });
+  assert.equal(mixed.endpoints[0].messageCount, 6, '4 without texts + 2 distinct texts');
+  assert.equal(errorsAllowList({ endpoints: [{ method: 'GET', path: '/b', messageCount: 5 }] }).endpoints[0].messageCount, 5);
+  assert.equal(errorsAllowList({ endpoints: [{ method: 'GET', path: '/b', messageCount: 1e9 }] }).endpoints[0].messageCount, 1e6, 'clamped');
 });

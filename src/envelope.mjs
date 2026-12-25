@@ -184,7 +184,7 @@ export function errorsAllowList(j, o = {}) {
         errors5xx: num(e.errors5xx), records5xx: num(e.records5xx), traces: num(e.traces),
         // texts are kept for merging; without includeTexts only their number leaves (below)
         messages: msgs.map((/** @type {any} */ m) => pick({ text: str(m.text, 300), count: num(m.count), firstSeen: str(m.firstSeen, 40), trace: str(m.trace, 80) })),
-        messageCount: msgs.length ? undefined : int0(e.messageCount),
+        messageCount: msgs.length ? undefined : Math.min(1e6, int0(e.messageCount) ?? 0),
         timeline: tl ? { stepMinutes: num(tl.stepMinutes) ?? 1, points: tl.points.filter((/** @type {any} */ p) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'number').slice(0, 5000).map((/** @type {any} */ p) => [stripUnsafe(p[0], 40), p[1]]) } : undefined,
       });
     }),
@@ -195,7 +195,7 @@ export function errorsAllowList(j, o = {}) {
       const msgs = e.messages || [];
       const { messages, messageCount, ...rest } = e; // eslint-disable-line no-unused-vars
       const tl = e.timeline ? { ...e.timeline, points: e.timeline.points.slice(0, 5000) } : undefined;
-      return pick({ ...rest, ...(tl ? { timeline: tl } : {}), ...(o.includeTexts ? { messages: msgs.slice(0, 8) } : { messageCount: msgs.length || messageCount || 0 }) });
+      return pick({ ...rest, ...(tl ? { timeline: tl } : {}), ...(o.includeTexts ? { messages: msgs.slice(0, 8) } : { messageCount: messageCount || 0 }) });
     });
   }
   // the note comes from validated fields only; texts left out → no "read before sharing"
@@ -205,36 +205,36 @@ export function errorsAllowList(j, o = {}) {
 
 /**
  * Error-text sections with the same method and path (after hiding words, /shops/a and /shops/b are both
- * /shops/{word}) become one: counts and timelines summed, messages merged by text. @param {any[]} eps
+ * /shops/{word}) become one: counts and timelines summed, messages merged by text (at most 50 per section before
+ * merging). `messageCount` of sections without texts is added to the number of distinct texts. @param {any[]} eps
  */
 function mergeEndpoints(eps) {
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, { e: any, msgs: Map<string, any>, pts: Map<string, number> | null, extraCount: number }>} */
   const by = new Map();
-  const add = (/** @type {number|undefined} */ a, /** @type {number|undefined} */ b) => (a == null && b == null ? undefined : (a || 0) + (b || 0));
   for (const e of eps) {
     const k = `${e.method} ${e.op || ''} ${e.path}`;
-    const m = by.get(k);
-    if (!m) { by.set(k, { ...e, ...(e.messages ? { messages: e.messages.map((/** @type {any} */ x) => ({ ...x })) } : {}), ...(e.timeline ? { timeline: { ...e.timeline, points: e.timeline.points.map((/** @type {any} */ p) => [...p]) } } : {}) }); continue; }
-    for (const f of ['errors5xx', 'records5xx', 'traces', 'messageCount']) { const v = add(m[f], e[f]); if (v !== undefined) m[f] = v; }
-    if (e.messages) {
-      m.messages ||= [];
-      for (const x of e.messages) {
-        const y = m.messages.find((/** @type {any} */ z) => z.text === x.text);
-        if (!y) m.messages.push({ ...x });
-        else { y.count = (y.count || 0) + (x.count || 0); if (x.firstSeen && (!y.firstSeen || x.firstSeen < y.firstSeen)) y.firstSeen = x.firstSeen; y.trace ||= x.trace; }
-      }
-      m.messages.sort((/** @type {any} */ p, /** @type {any} */ q) => (q.count || 0) - (p.count || 0));
+    let m = by.get(k);
+    if (!m) { m = { e: { ...e }, msgs: new Map(), pts: e.timeline ? new Map() : null, extraCount: 0 }; by.set(k, m); }
+    else for (const f of ['errors5xx', 'records5xx', 'traces']) if (e[f] != null) m.e[f] = (m.e[f] || 0) + e[f];
+    const list = (e.messages || []).slice(0, 50);
+    if (!list.length) m.extraCount += e.messageCount || 0;
+    for (const x of list) {
+      const y = m.msgs.get(x.text);
+      if (!y) m.msgs.set(x.text, { ...x });
+      else { y.count = (y.count || 0) + (x.count || 0); if (x.firstSeen && (!y.firstSeen || x.firstSeen < y.firstSeen)) y.firstSeen = x.firstSeen; y.trace ||= x.trace; }
     }
     if (e.timeline) {
-      if (!m.timeline) m.timeline = { ...e.timeline, points: e.timeline.points.map((/** @type {any} */ p) => [...p]) };
-      else {
-        const pts = new Map(m.timeline.points.map((/** @type {any} */ p) => [p[0], p[1]]));
-        for (const [t, c] of e.timeline.points) pts.set(t, (pts.get(t) || 0) + c);
-        m.timeline.points = [...pts].sort((p, q) => (p[0] < q[0] ? -1 : 1));
-      }
+      m.pts ||= new Map();
+      m.e.timeline = { ...e.timeline, ...(m.e.timeline || {}) };
+      for (const [t, c] of e.timeline.points) m.pts.set(t, (m.pts.get(t) || 0) + c);
     }
   }
-  return [...by.values()];
+  return [...by.values()].map(({ e, msgs, pts, extraCount }) => {
+    const messages = [...msgs.values()].sort((p, q) => (q.count || 0) - (p.count || 0));
+    const out = { ...e, messages, messageCount: Math.min(1e6, messages.length + extraCount) };
+    if (pts) out.timeline = { ...e.timeline, points: [...pts].sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : 0)) };
+    return out;
+  });
 }
 
 /** Totals for agent output: without a spec the spec-only counts (undocumented, deprecated) say nothing and are left out. @param {any} r */

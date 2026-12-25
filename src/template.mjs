@@ -67,8 +67,9 @@ export function templatePath(raw, opt = {}) {
       if (keep?.has(s)) return s;
       // Google-style `<id>:<verb>` (/v1/orders/123:cancel): the id part becomes {id}; the verb stays only when it is a
       // plain word (letters first, ≤ 41 characters, not ID- or token-like) — otherwise the whole segment is {id}
+      // (a `{param}` head counts as an ID too: Elasticsearch already templated it, the verb is checked here again)
       const col = s.indexOf(':');
-      if (col > 0 && isIdSegment(safeDecode(s.slice(0, col)))) return safeVerb(s.slice(col + 1)) ? `{id}:${s.slice(col + 1)}` : '{id}';
+      if (col > 0 && (/^\{\w+\}$/.test(s.slice(0, col)) || isIdSegment(safeDecode(s.slice(0, col))))) return safeVerb(s.slice(col + 1)) ? `{id}:${s.slice(col + 1)}` : '{id}';
       return isIdSegment(safeDecode(s)) ? '{id}' : s;
     })
     .join('/');
@@ -77,7 +78,10 @@ export function templatePath(raw, opt = {}) {
 
 /** A verb after `<id>:` that may stay readable. @param {string} v */
 export function safeVerb(v) {
-  return /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(v) && !isIdSegment(v);
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,23}$/.test(v) || isIdSegment(v)) return false;
+  // key and token prefixes, also letter-only ones (sk-proj-abcdef, xoxb-…), and mixed case that switches often
+  if (/^(sk|pk|rk)[-_]|^(xox|akia|asia|ghp_|gho_|ghu_|ghs_|glpat|eyj|aiza|ya29)/i.test(v)) return false;
+  return ((v.match(/[a-z][A-Z]|[A-Z][a-z]/g) || []).length) < 4;
 }
 
 /** @param {string} s */
