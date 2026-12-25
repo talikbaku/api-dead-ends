@@ -1003,3 +1003,32 @@ test('a baseline file that is not JSON or has a bad field is refused before any 
   writeFileSync(join(dir, 'bom.json'), '\uFEFF' + JSON.stringify({ schemaVersion: 2, shadow: [] }));
   assert.equal(cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', 'bom.json').status, 0, 'a BOM is fine');
 });
+
+// ---------- round 16 ----------
+
+test('baseline: 5,000 keys past the pattern cap × 5,000 run keys in well under 2 s CPU', () => {
+  // one canonical key, many literal patterns: /p/{a|{word}}/… with 13 hideable positions
+  const L = 13, shadow = [];
+  for (let m = 1; shadow.length < 5000; m++) { const segs = []; for (let b = 0; b < L; b++) segs.push((m >> b) & 1 ? '{word}' : `k${b}x`); shadow.push('GET /p/' + segs.join('/')); }
+  const runKeys = Array.from({ length: 5000 }, (_, i) => '/p/' + Array.from({ length: L }, (_, b) => (i + b) % 3 ? `zz${b}x` : `k${b}x`).join('/'));
+  const r = /** @type {any} */ ({ shadow: runKeys.map((path) => ({ method: 'GET', path, calls: 1 })), endpoints: [] });
+  const c0 = process.cpuUsage();
+  compareBaseline(r, { schemaVersion: 2, shadow }, { vocab: new Set() });
+  const d0 = process.cpuUsage(c0);
+  assert.ok((d0.user + d0.system) / 1000 < 2000, `${(d0.user + d0.system) / 1000} ms CPU`);
+});
+
+test('--baseline: unreadable file and a newer schemaVersion are refused (exit 2, nothing on stdout)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r16-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:100\n');
+  writeFileSync(join(dir, 's.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} } } }));
+  const a = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', 'missing.json');
+  assert.equal(a.status, 2); assert.equal(a.stdout, ''); assert.match(a.stderr, /missing\.json cannot be read \(ENOENT\)/);
+  const b = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', '.');
+  assert.equal(b.status, 2); assert.match(b.stderr, /cannot be read \(EISDIR\)/);
+  writeFileSync(join(dir, 'b3.json'), JSON.stringify({ schemaVersion: 3, shadow: [], extra: 1 }));
+  const c = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', 'b3.json');
+  assert.equal(c.status, 2); assert.equal(c.stdout, ''); assert.match(c.stderr, /baseline schemaVersion 3 is newer than this api-dead-ends supports; upgrade/);
+  writeFileSync(join(dir, 'b2.json'), JSON.stringify({ schemaVersion: 2, shadow: [], extra: 1 }));
+  assert.equal(cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', 'b2.json').status, 0, 'unknown keys are ignored');
+});

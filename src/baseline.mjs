@@ -15,8 +15,6 @@ export function makeBaseline(r) {
   };
 }
 
-/** At most this many literal-position patterns per canonical key; beyond, the canonical key alone decides. */
-const MAX_MASKS = 64;
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
@@ -41,12 +39,16 @@ export function compareBaseline(r, base, opt = {}) {
   // equal (also after percent-decoding) or, where either side has {word}, both hide to the same thing (--words hide
   // rules: spec words stay, others → {word}, first segment as hide treats it). Two literal segments never meet, so
   // /api/import → /api/export is still new. The cost of hiding: a {word} key also covers a new single-word sibling at
-  // that position. Indexed by the canonical (all-hidden) key, then by which positions are literal: linear in practice.
-  /** @type {Map<string, { masks: Map<string, { items: string[][], cache: Map<string, Set<string>> }>, over: Map<string, Set<string>> }>} */
+  // that position. Indexed by the canonical (all-hidden) key, then a trie over the segments.
+  // per canonical key a trie over the segments: a literal segment is an exact child, a segment with {word} a wildcard
+  // child (the canonical key already says that both sides hide to the same thing there)
+  /** @typedef {{ lit: Map<string, TrieNode>, wild: TrieNode | null, endWord: boolean, endLit: boolean }} TrieNode */
+  const node = () => /** @type {TrieNode} */ ({ lit: new Map(), wild: null, endWord: false, endLit: false });
+  /** @type {Map<string, TrieNode>} */
   const index = new Map();
   // old baselines: bucketed by a coarse key (every segment hidden with 0.5.0's words), then by which segments are
   // literal (not {word}); per run-key pattern a set of projections (literal: decoded text; against a {word} of the run:
-  // the baseline segment hidden with today's words) — linear like the index below
+  // the baseline segment hidden with today's words)
   /** @type {Map<string, Map<string, { items: Array<{ lit: string[], hid: string[] }>, cache: Map<string, Set<string>> }>>} */
   const oldIndex = new Map();
   if (legacy) for (const b of known) {
@@ -58,36 +60,33 @@ export function compareBaseline(r, base, opt = {}) {
     g.items.push({ lit: segs.map((x) => dec(x)), hid: segs.map((x, i) => (i > 0 && mask[i] === '1' ? anyParam(hideSegment(x, vocab, i === 1)) : x)) });
   }
   else for (const b of known) {
-    const x = segInfo(b, vocab, legacy);
-    const e = index.get(x.canon) || { masks: new Map(), over: new Map() }; index.set(x.canon, e);
-    let g = e.masks.get(x.mask);
-    if (!g) {
-      // past the cap: grouped by pattern, each group a set of its literal projections (still linear)
-      if (e.masks.size >= MAX_MASKS) { const o = e.over.get(x.mask) || new Set(); o.add(proj(x.lits, x.mask)); e.over.set(x.mask, o); continue; }
-      g = { items: [], cache: new Map() }; e.masks.set(x.mask, g);
+    const x = segInfo(b, vocab, false);
+    let n = index.get(x.canon);
+    if (!n) { n = node(); index.set(x.canon, n); }
+    for (let i = 0; i < x.lits.length; i++) {
+      if (x.mask[i] === '0') n = n.wild ||= node();
+      else { let c = n.lit.get(x.lits[i]); if (!c) { c = node(); n.lit.set(x.lits[i], c); } n = c; }
     }
-    g.items.push(x.lits);
+    if (x.mask.includes('0')) n.endWord = true; else n.endLit = true;
   }
   const anyWordMatch = (/** @type {string} */ k) => {
     if (legacy) return oldMatch(k);
     const x = segInfo(k, vocab, false);
-    const e = index.get(x.canon);
-    if (!e) return false;
+    const root = index.get(x.canon);
+    if (!root) return false;
     const kWord = x.mask.includes('0');
-    for (const [maskB, set] of e.over) {
-      if (!kWord && !maskB.includes('0')) continue;
-      const both = [...x.mask].map((c, i) => (c === '1' && maskB[i] === '1' ? '1' : '0')).join('');
-      // the group's projections are on its own pattern: compare on the shared literal positions
-      for (const p of set) { const l = p.split('\u0000'); if (proj(l, both) === proj(x.lits, both)) return true; }
-    }
-    for (const [maskB, g] of e.masks) {
-      if (!kWord && !maskB.includes('0')) continue; // two literal keys: only exact matches (step 1)
-      const both = [...x.mask].map((c, i) => (c === '1' && maskB[i] === '1' ? '1' : '0')).join('');
-      let set = g.cache.get(both);
-      if (!set) { set = new Set(g.items.map((l) => proj(l, both))); g.cache.set(both, set); }
-      if (set.has(proj(x.lits, both))) return true;
-    }
-    return false;
+    // depth-first, each node at most once per lookup: a literal run segment follows its exact child and the wildcard,
+    // a {word} run segment any child; two literal keys only meet in step 1
+    const seen = new Set();
+    const walk = (/** @type {TrieNode} */ n, /** @type {number} */ i) => {
+      if (seen.has(n)) return false;
+      seen.add(n);
+      if (i === x.lits.length) return n.endWord || (kWord && n.endLit);
+      const next = x.mask[i] === '0' ? [...n.lit.values()] : [n.lit.get(x.lits[i])];
+      if (n.wild) next.push(n.wild);
+      return next.some((c) => c !== undefined && walk(c, i + 1));
+    };
+    return walk(root, 0);
   };
   /** an old baseline key: equal segments, an old {word} for whatever 0.5.0 would have called a word, a {word} of the run
    * for what hiding turns into it (today's words) @param {string} k */
@@ -142,8 +141,6 @@ function segInfo(key, vocab, legacy) {
 }
 /** @param {string} x */
 const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
-/** @param {string[]} lits @param {string} mask */
-const proj = (lits, mask) => lits.map((x, i) => (mask[i] === '1' ? x : '')).join('\u0000');
 
 /**
  * Canonical form of a "METHOD /path" key for baseline comparison: every segment hidden, parameters as {id} (a verb

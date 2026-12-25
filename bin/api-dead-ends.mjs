@@ -821,8 +821,11 @@ async function readBaseline(file) {
   const bad = (/** @type {string} */ why) => fail(`${file} is not an api-dead-ends baseline file (from --write-baseline): ${why}.`);
   /** @type {any} */
   let bl;
-  try { bl = JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, '')); } catch { bad('not valid JSON'); }
+  let text = '';
+  try { text = await readFile(file, 'utf8'); } catch (e) { fail(`${file} cannot be read (${/** @type {any} */ (e).code || 'error'}).`); }
+  try { bl = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { bad('not valid JSON'); }
   if (!bl || typeof bl !== 'object' || Array.isArray(bl)) bad('not a JSON object');
+  if (Number(bl.schemaVersion) > 2) fail(`${file}: baseline schemaVersion ${Number(bl.schemaVersion)} is newer than this api-dead-ends supports; upgrade api-dead-ends.`);
   if (!Array.isArray(bl.shadow) || !bl.shadow.every((/** @type {unknown} */ y) => typeof y === 'string')) bad('"shadow" must be a list of strings');
   if (bl.deprecatedInUse !== undefined && (!Array.isArray(bl.deprecatedInUse) || !bl.deprecatedInUse.every((/** @type {any} */ d) => d && typeof d === 'object' && typeof d.key === 'string')))
     bad('"deprecatedInUse" must be a list of { key, calls }');
