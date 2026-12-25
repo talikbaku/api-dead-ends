@@ -20,6 +20,7 @@ import { toHtml } from '../src/html.mjs';
 import { writeSafe } from '../src/safewrite.mjs';
 import { nodeSecurityNote } from '../src/nodecheck.mjs';
 import { computeWindows } from '../src/windows.mjs';
+import { specFromTraffic, EMPTY_SPEC } from '../src/traffic.mjs';
 import { makeBaseline, compareBaseline } from '../src/baseline.mjs';
 import * as es from '../src/adapters/elasticsearch.mjs';
 import { datadog, appinsights, prometheus, loki, cloudwatch, victorialogs } from '../src/adapters/others.mjs';
@@ -73,7 +74,8 @@ Commands:
   api-dead-ends fetch kibana --url "<Kibana Discover URL>" --service X [--days 15]   (browser login, needs Playwright)
   api-dead-ends fetch victorialogs --url http://<victoria-logs>:9428 [--service X] [--hourly] [--errors errors.json]
       Pull the usage table straight from Elasticsearch/OpenSearch (API key in ES_API_KEY). Read-only, 3-hour windows.
-  api-dead-ends report --usage <usage.csv|json> --spec <openapi.json|yaml> [options]
+  api-dead-ends report --usage <usage.csv|json> [--spec <openapi.json|yaml>] [options]
+      no --spec           traffic only: errors, durations and changes; no undocumented / not-called lists
       --days N            window length (default: inferred from first/last seen)
       --rare N            fewer calls than this = rare (default 100)
       --out DIR           write report.md + report.json there (default: print Markdown)
@@ -240,8 +242,10 @@ Reads VictoriaLogs over its HTTP API (LogsQL, read-only). Method/path/status/tra
   --max-rows N       groups per day (default 50000); more → a warning, only the biggest kept
   --duration-field F / --duration-unit U   request duration buckets, as for fetch kibana (fetch elasticsearch: field only
                      when given, default unit ms)`,
-  report: `api-dead-ends report --usage usage.csv --spec <openapi.json|yaml> [--days N] [--out DIR] [--json]
-Writes report.md, report.json and report.html (with --out), or prints Markdown / JSON.
+  report: `api-dead-ends report --usage usage.csv [--spec <openapi.json|yaml>] [--days N] [--out DIR] [--json]
+Writes report.md, report.json and report.html (with --out), or prints Markdown / JSON. Without --spec the report covers
+traffic only (server errors, 5xx durations, changes; the endpoints come from the usage table): undocumented and
+not-called endpoints need a spec, and --e2e, --baseline, --write-baseline are refused.
   --days N          window length when the data has no dates     --rare N         fewer calls = rare (default 100)
   --error-share P   server-error finding: 5xx ≥ P% (default 1)    --error-min N    … and ≥ N responses (default 10)
   --error-count N   … or ≥ N 5xx whatever the share (default off: many 5xx on a busy endpoint can stay under 1%)
@@ -653,14 +657,22 @@ try {
     await emit(v.out, csv);
     if (skipped.length) console.error(`WARNING: ${skipped.length} time windows skipped — usage table is incomplete.`);
   } else if (cmd === 'report') {
-    if (!v.usage || !spec) fail('Usage: api-dead-ends report --usage <usage.csv> --spec <openapi.json|yaml>\n  usage.csv comes from `convert` or `fetch` (traffic data). No spec? `api-dead-ends spec from-routes <routes.txt>`. Not sure where to start? `api-dead-ends init`.');
+    if (!v.usage) fail('Usage: api-dead-ends report --usage <usage.csv> [--spec <openapi.json|yaml>]\n  usage.csv comes from `convert` or `fetch` (traffic data). No spec? The report then covers traffic only (errors, changes, durations); `api-dead-ends spec from-routes <routes.txt>` builds one from a route list. Not sure where to start? `api-dead-ends init`.');
+    const trafficOnly = !spec;
+    if (trafficOnly) for (const k of ['e2e', 'baseline', 'write-baseline']) if (v[k] !== undefined) fail(`--${k} needs --spec: without a spec nothing can be compared with it.`);
     if (v['write-baseline'] === '-' && toStdout(v.out)) fail('--write-baseline - would mix with the report on stdout. Give a file name (--write-baseline baseline.json), or write the report to a folder with --out DIR.');
     const usageText = await readFile(v.usage, 'utf8');
     const wordMode = /** @type {'show'|'fold'|'hide'} */ (WORD_MODES.includes(String(v.words)) ? String(v.words) : 'fold');
     // Words in undocumented paths (customer slugs, names) are folded before any analysis; usage.csv itself stays raw.
-    const fd = foldWords(parseUsage(usageText, { keep, daily: true }), spec, { mode: wordMode });
+    const fd = foldWords(parseUsage(usageText, { keep, daily: true }), spec || EMPTY_SPEC, { mode: wordMode });
     const dailyRows = fd.rows;
-    const hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec, { mode: wordMode }).rows;
+    const hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec || EMPTY_SPEC, { mode: wordMode }).rows;
+    // No spec: the operations come from the traffic (after word folding); nothing is "undocumented" or "not called".
+    if (trafficOnly) {
+      spec = specFromTraffic(dailyRows);
+      console.error(`Note: no --spec — traffic only: ${spec.ops.length} endpoints from the usage table. Errors, durations and changes are reported; undocumented and not-called endpoints need a spec.`);
+    }
+    if (!spec) throw new Error('no spec');
     const folded = fd.folded;
     const hasDays = dailyRows.some((x) => x.day);
     const rows = hasDays ? [...dailyRows.reduce((acc, x) => addRow(acc, { ...x, day: undefined }, { template: false }), new Map()).values()] : dailyRows;
@@ -675,7 +687,7 @@ try {
     const failOn = v['fail-on']?.split(',').map((x) => x.trim()).filter(Boolean);
     for (const x of failOn || []) if (!['new-shadow', 'deprecated-growth'].includes(x)) fail(`--fail-on: unknown check "${x}". Use: new-shadow, deprecated-growth`);
     const cOpt = { rare: num('rare', 1, 1e9), keepPreflight: v['keep-preflight'], errorMin: num('error-min', 1, 1e9), errorCount: num('error-count', 1, 1e12), errorShare: share === undefined ? undefined : share / 100,
-      words: wordMode, twins: v.twins === undefined ? undefined : v.twins === 'on' };
+      words: wordMode, twins: v.twins === undefined ? (trafficOnly ? false : undefined) : v.twins === 'on' };
     // With per-day data the window is what the data covers; --days only applies to tables without dates.
     const win = hasDays ? computeWindows(dailyRows, spec, { ...cOpt, includeToday: v['include-today'] }) : null;
     if (win && v.days && Number(v.days) !== win.windows.all.window.days) console.error(`Note: the data covers ${win.windows.all.window.days} days; --days ${v.days} is ignored for per-day data.`);
@@ -706,7 +718,8 @@ try {
       }
       const t = r.totals;
       console.error(toTerminal(r, { color: process.stderr.isTTY && !process.env.NO_COLOR, spikes: extra.spikes, changes: extra.changes, tz: v.tz, e2e, excludedToday }) + '\n');
-      console.error(`${t.operations} operations: server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), undocumented ${t.shadow}${t.ambiguous ? ` (${t.ambiguous} a word on a parameter)` : ''}, not called ${t.not_seen}, rare ${t.rare}, deprecated in use ${t.deprecated_in_use}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
+      if (trafficOnly) console.error(`${t.operations} endpoints (traffic only, no spec): server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), rare ${t.rare}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
+      else console.error(`${t.operations} operations: server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), undocumented ${t.shadow}${t.ambiguous ? ` (${t.ambiguous} a word on a parameter)` : ''}, not called ${t.not_seen}, rare ${t.rare}, deprecated in use ${t.deprecated_in_use}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
     } else process.stdout.write(md);
     if (v['write-baseline']) await emit(v['write-baseline'], JSON.stringify(makeBaseline(r), null, 2) + '\n');
     if (v.baseline) {

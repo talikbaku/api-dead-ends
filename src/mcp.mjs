@@ -12,6 +12,7 @@ import { detectProject } from './setup/detect.mjs';
 import { SOURCES, ROUTE_SOURCES, recommendSource, promPreset, buildSteps, safeName } from './setup/plan.mjs';
 import { parseRoutes, routesToOpenApi } from './routes.mjs';
 import { loadSpec, literalSegments, specSegments } from './spec.mjs';
+import { specFromTraffic, EMPTY_SPEC } from './traffic.mjs';
 import { parseSpecText } from './yaml.mjs';
 import { isIdSegment } from './template.mjs';
 import { stripUnsafe } from './textsafe.mjs';
@@ -77,7 +78,7 @@ const TOOLS = [
     description: 'Same input as analyze_usage; writes report.md, report.json and report.html into a folder under .api-dead-ends/ (git-ignored by init). Returns the paths and the summary.',
     inputSchema: { type: 'object', required: ['out'], properties: {
       out: str('Folder under .api-dead-ends/, e.g. .api-dead-ends/orders/report'),
-      spec: str('OpenAPI/Swagger path (JSON or YAML)'), routes: str('Or a framework route list'), usage: str('Usage table path'),
+      spec: str('OpenAPI/Swagger path (JSON or YAML); optional (without spec and routes: traffic only)'), routes: str('Or a framework route list'), usage: str('Usage table path'),
       response: str('Or a saved source response'), source: { type: 'string', enum: Object.keys(ADAPTERS) }, days: DAYS,
       words: WORDS, twins: TWINS, includeToday: { type: 'boolean', description: "Count today's partial day (default: left out when the data spans several days)" },
       errorCount: { type: 'integer', minimum: 1, maximum: 1000000000000, description: 'Also a server-error finding at this many 5xx, whatever the share (default off). The normal rule is 5xx ≥ 1% of calls and ≥ 10 responses.' },
@@ -121,9 +122,9 @@ const TOOLS = [
   {
     name: 'analyze_usage',
     title: 'Analyze a usage table',
-    description: 'Compare a usage table (CSV/JSON from `convert` or `fetch`) or a saved source response with the spec or a route list. Returns totals, server errors (with share; rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ errorCount at any share), 5xx below threshold, client errors, undocumented and possibly-undocumented endpoints, not-seen endpoints.',
+    description: 'Compare a usage table (CSV/JSON from `convert` or `fetch`) or a saved source response with the spec or a route list (or, with neither, on its own: traffic only). Returns totals, server errors (with share; rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ errorCount at any share), 5xx below threshold, client errors, undocumented and possibly-undocumented endpoints, not-seen endpoints.',
     inputSchema: { type: 'object', properties: {
-      spec: str('OpenAPI/Swagger path (JSON or YAML)'), routes: str('Alternatively: a framework route list (routes.txt/json)'), usage: str('Usage table path (method,path,calls,…)'),
+      spec: str('OpenAPI/Swagger path (JSON or YAML). Optional: without spec and routes the result is traffic only (errors, durations; no undocumented or not-seen lists, data.trafficOnly = true). With no spec every word in a path is unknown, so words "hide" (the default) merges /api/orders and /api/carts into /api/{word}: pass words "fold" for distinct endpoints'), routes: str('Alternatively: a framework route list (routes.txt/json)'), usage: str('Usage table path (method,path,calls,…)'),
       response: str('Alternatively: a saved source response to convert first'), source: { type: 'string', enum: Object.keys(ADAPTERS) },
       days: DAYS, top: { type: 'integer', minimum: 1, maximum: 1000, description: 'Max items per list (default 20)' },
       words: WORDS, twins: TWINS, includeToday: { type: 'boolean', description: "Count today's partial day (default: left out when the data spans several days, same as write_report)" },
@@ -179,8 +180,10 @@ async function readInside(cwd, p) {
 
 /** Spec (or route list) + usage (or saved response), all confined to cwd. @param {string} cwd @param {any} a */
 async function loadInputs(cwd, a) {
-  if (!a.spec && !a.routes) throw new Error('pass spec (OpenAPI JSON or YAML) or routes (route list file)');
-  const spec = loadSpec(a.spec ? parseJson(await readInside(cwd, a.spec)) : routesToOpenApi(parseRoutes(await readInside(cwd, a.routes))));
+  // Neither spec nor routes: traffic only — the operations come from the usage table (after word folding).
+  const trafficOnly = !a.spec && !a.routes;
+  if (trafficOnly && a.e2e) throw new Error('e2e needs spec or routes');
+  let spec = trafficOnly ? EMPTY_SPEC : loadSpec(a.spec ? parseJson(await readInside(cwd, a.spec)) : routesToOpenApi(parseRoutes(await readInside(cwd, a.routes))));
   const keep = literalSegments(spec, isIdSegment);
   let dailyRows;
   if (a.usage) dailyRows = parseUsage(await readInside(cwd, a.usage), { keep, daily: true });
@@ -194,9 +197,10 @@ async function loadInputs(cwd, a) {
   if (a.twins != null && !['on', 'off'].includes(a.twins)) throw new Error('twins must be on or off');
   const f = foldWords(dailyRows, spec, { mode: words });
   dailyRows = f.rows;
+  if (trafficOnly) spec = specFromTraffic(dailyRows);
   const merged = new Map();
   for (const r of dailyRows) addRow(merged, { ...r, day: undefined }, { template: false });
-  const cOpt = { words, twins: a.twins == null ? Boolean(spec.generated) : a.twins === 'on', errorCount: a.errorCount ?? null };
+  const cOpt = { words, twins: a.twins == null ? Boolean(spec.generated) && !trafficOnly : a.twins === 'on', errorCount: a.errorCount ?? null };
   return { spec, rows: [...merged.values()], dailyRows, folded: f.folded, cOpt };
 }
 
@@ -277,6 +281,7 @@ async function callTool(name, a = {}) {
     const ep = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, share5xxPct: share(e.errors5xx, e.calls), class: e.class, last_seen: e.last_seen,
       ...(e.undocumented ? { undocumented: true } : {}), ...(e.took5xx ? { took5xx: e.took5xx } : {}) });
     return wrap({
+      ...(r.api.trafficOnly ? { trafficOnly: true } : {}),
       window: r.window, totals: r.totals, thresholds: r.thresholds,
       serverErrors: r.serverErrors.slice(0, top).map(ep),
       errorsBelowThreshold: r.errorsBelow.slice(0, top).map(ep),

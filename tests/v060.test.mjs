@@ -358,3 +358,99 @@ test('cli: --duration-unit is checked', () => {
   assert.equal(q.status, 0, q.stderr);
   assert.match(q.stdout, /"dur5"/);
 });
+
+// ---------- 4. report without a spec; 5xx on undocumented paths ----------
+
+import { specFromTraffic } from '../src/traffic.mjs';
+import { spawn } from 'node:child_process';
+
+const NOSPEC_CSV = 'method,path,calls,status\n'
+  + 'GET,/api/orders,5000,200:4950|500:50\n'
+  + 'POST,/api/orders,800,201:800\n'
+  + 'GET,/api/orders/18734,900,200:900\n'
+  + 'OPTIONS,/api/orders,300,204:300\n'
+  + 'GET,/wp-login.php,40,404:40\n'
+  + 'GET,/api/oldthing,12,404:12\n';
+
+test('specFromTraffic: operations from traffic, without noise or 404-only paths', () => {
+  const s = specFromTraffic(parseUsage(NOSPEC_CSV));
+  assert.equal(s.trafficOnly, true);
+  assert.deepEqual(s.ops.map((o) => `${o.method} ${o.path}`).sort(), ['GET /api/orders', 'GET /api/orders/{id}', 'POST /api/orders']);
+  const r = classify(parseUsage(NOSPEC_CSV), s, { days: 7, twins: false });
+  assert.equal(r.api.trafficOnly, true);
+  assert.equal(r.totals.shadow, 0);
+  assert.equal(r.totals.not_seen, 0);
+  assert.equal(r.totals.noise, 3);
+  assert.equal(r.serverErrors[0].path, '/api/orders');
+  const md = toMarkdown(r);
+  assert.match(md, /^# api-dead-ends report: traffic only, no spec/);
+  assert.match(md, /Traffic only, no spec\./);
+  for (const h of ['## Undocumented', '## Not called', '## Deprecated']) assert.ok(!md.includes(h), h);
+  const html = toHtml(r, {});
+  assert.ok(html.includes('"noSpec":true'));
+  assert.equal(dataOnlyReport(r).data.api.trafficOnly, true);
+});
+
+test('cli report without --spec: traffic only; spec-only flags refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-v060-'));
+  writeFileSync(join(dir, 'u.csv'), NOSPEC_CSV);
+  const r = cli('report', '--usage', join(dir, 'u.csv'), '--days', '7', '--out', join(dir, 'rep'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /no --spec — traffic only: 3 endpoints/);
+  assert.match(r.stderr, /3 endpoints \(traffic only, no spec\)/);
+  assert.doesNotMatch(r.stderr, /Undocumented|Not called/);
+  const md = readFileSync(join(dir, 'rep', 'report.md'), 'utf8');
+  assert.match(md, /traffic only, no spec/);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8')).api.trafficOnly, true);
+  for (const f of ['--e2e', '--write-baseline']) {
+    const x = cli('report', '--usage', join(dir, 'u.csv'), f, ...(f === '--e2e' ? [] : [join(dir, 'b.json')]));
+    assert.equal(x.status, 2, f);
+    assert.match(x.stderr, /needs --spec/);
+  }
+  assert.equal(cli('report', '--spec', join(dir, 'u.csv')).status, 2, '--usage is still required');
+});
+
+test('5xx on undocumented paths are in the server-error lists, marked; spikes compare with their own days', () => {
+  const rows = [row('GET', '/api/orders', 1000, { 200: 1000 }), row('POST', '/api/internal/rebuild', 200, { 200: 150, 502: 50 }), row('GET', '/api/legacy/feed', 900, { 200: 897, 500: 3 })];
+  const r = classify(rows, SHOP, { days: 1 });
+  assert.equal(r.serverErrors[0].path, '/api/internal/rebuild');
+  assert.equal(r.serverErrors[0].undocumented, true);
+  assert.equal(r.errorsBelow[0].path, '/api/legacy/feed');
+  assert.equal(r.totals.serverErrors, 1);
+  assert.equal(r.totals.serverErrorsBelowThreshold, 1);
+  assert.equal(r.totals.shadow, 2, 'still undocumented too');
+  const md = toMarkdown(r);
+  assert.match(md, /\| POST \| `\/api\/internal\/rebuild` \| 200 \| 50 \| 25\.00% \| [^|]*\| not in the spec \|/);
+  assert.equal(JSON.parse(toJson(r)).serverErrors[0].undocumented, true);
+  // a steady undocumented 5xx is not a "recent spike"
+  const days = ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04'];
+  const win = computeWindows(days.map((day) => ({ ...row('POST', '/api/internal/rebuild', 200, { 200: 150, 502: 50 }), day })), SHOP, { now: Date.parse('2026-03-20') });
+  assert.equal(win.spikes.length, 0);
+});
+
+test('mcp analyze_usage without spec: traffic only; errorCount applies', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-v060-mcp-'));
+  writeFileSync(join(dir, 'u.csv'), NOSPEC_CSV);
+  const p = spawn(process.execPath, [BIN, 'mcp'], { cwd: dir, env: { ...process.env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } });
+  let buf = '';
+  const out = [];
+  p.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { out.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+  const msgs = [{ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25' } },
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, words: 'fold' } } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, errorShare: 5 } } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, e2e: true } } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/list' }];
+  p.stdin.end(msgs.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  await new Promise((r) => p.on('close', r));
+  const res = Object.fromEntries(out.map((m) => [m.id, m.result ?? { protocolError: m.error }]));
+  const a = res[1].structuredContent.data;
+  assert.equal(a.trafficOnly, true);
+  assert.equal(a.totals.shadow, 0);
+  assert.equal(a.notSeen.length, 0);
+  assert.equal(a.serverErrors.length, 1);
+  assert.ok(res[2].protocolError || res[2].isError, 'unknown argument refused');
+  assert.equal(res[3].isError, true);
+  const tool = res[4].tools.find((t) => t.name === 'analyze_usage');
+  assert.equal(tool.inputSchema.properties.errorCount.type, 'integer');
+  assert.match(tool.inputSchema.properties.spec.description, /Optional/);
+});

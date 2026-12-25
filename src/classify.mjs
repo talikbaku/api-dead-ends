@@ -65,7 +65,7 @@ export function opKey(op, twins) {
 
 /**
  * @param {UsageRow[]} rows
- * @param {{ ops: Operation[], title: string, version: string, base: string, generated?: boolean }} spec
+ * @param {{ ops: Operation[], title: string, version: string, base: string, generated?: boolean, trafficOnly?: boolean }} spec
  * @param {Options} [opt]
  */
 export function classify(rows, spec, opt = {}) {
@@ -218,7 +218,7 @@ export function classify(rows, spec, opt = {}) {
   const count = (/** @type {string} */ c) => endpoints.filter((e) => e.class === c).length;
 
   return {
-    api: { title: spec.title, version: spec.version, base: spec.base },
+    api: { title: spec.title, version: spec.version, base: spec.base, ...(/** @type {any} */ (spec).trafficOnly ? { trafficOnly: true } : {}) },
     window: { days, from: minOf(rows, 'first_seen'), to: maxOf(rows, 'last_seen'), confidence },
     totals: {
       operations: endpoints.length,
