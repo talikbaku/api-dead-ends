@@ -81,22 +81,31 @@ const num = (/** @type {unknown} */ x) => (typeof x === 'number' && Number.isFin
 const pick = (/** @type {Record<string, unknown>} */ o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined));
 
 const NAME = /^[\w.@-]{1,64}$/;
+/** Level fields the tool looks for: under hidden words only these names are shown (others become "level"). */
+const LEVEL_FIELDS = new Set(['level', 'log.level', 'severity', 'severity_text', 'severitytext', 'levelname', 'lvl', 'loglevel', 'log_level', 'log.severity']);
+/** A whole number ≥ 1 and ≤ max, else undefined. @param {unknown} x @param {number} max */
+const int1 = (x, max) => (Number.isInteger(x) && /** @type {number} */ (x) >= 1 && /** @type {number} */ (x) <= max ? /** @type {number} */ (x) : undefined);
 
 /**
  * How the error texts were read, validated: only known values and plain names (no free text).
- * @param {any} b @param {boolean} hideServices names → a count (--data-only, words hide)
+ * @param {any} b @param {boolean} hideServices names → a count, level field only if a known one (--data-only, words hide)
  */
 function basisOf(b, hideServices) {
   if (!b || typeof b !== 'object') return undefined;
-  const services = Array.isArray(b.services) ? b.services.filter((/** @type {unknown} */ x) => typeof x === 'string' && NAME.test(x)).slice(0, 10) : [];
-  const count = num(b.serviceCount);
+  const given = Array.isArray(b.services) ? b.services : [];
+  const services = given.filter((/** @type {unknown} */ x) => typeof x === 'string' && NAME.test(x)).slice(0, 10);
+  const dropped = Math.min(given.length, 50) - services.length;
+  const count = int1(b.serviceCount, 50);
+  const lf = typeof b.levelField === 'string' && NAME.test(b.levelField) ? b.levelField : undefined;
+  const bool = (/** @type {unknown} */ x) => (typeof x === 'boolean' ? x : undefined);
   const out = pick({
-    distinct5xx: typeof b.distinct5xx === 'boolean' ? b.distinct5xx : undefined,
+    distinct5xx: bool(b.distinct5xx), doubled: bool(b.doubled), accessFilter: bool(b.accessFilter),
     level: ['error', 'warn', 'any', 'pattern'].includes(b.level) ? b.level : undefined,
-    levelField: typeof b.levelField === 'string' && NAME.test(b.levelField) ? b.levelField : undefined,
-    ...(hideServices ? { serviceCount: services.length || (count && count <= 10 ? count : undefined) } : { services: services.length ? services : undefined, serviceCount: !services.length && count && count <= 10 ? count : undefined }),
-    tracesPerEndpoint: num(b.tracesPerEndpoint) && b.tracesPerEndpoint <= 10000 ? b.tracesPerEndpoint : undefined,
-    hours: num(b.hours) && b.hours > 0 && b.hours <= 24 * 366 ? b.hours : undefined,
+    levelField: lf && hideServices && !LEVEL_FIELDS.has(lf.toLowerCase()) ? 'level' : lf,
+    ...(hideServices ? { serviceCount: services.length + Math.max(0, dropped) || count }
+      : { services: services.length ? services : undefined, servicesNotShown: dropped > 0 ? dropped : undefined, serviceCount: !services.length && !dropped ? count : undefined }),
+    tracesPerEndpoint: int1(b.tracesPerEndpoint, 10000),
+    hours: int1(b.hours, 24 * 366),
   });
   return Object.keys(out).length ? out : undefined;
 }
@@ -107,17 +116,31 @@ function basisOf(b, hideServices) {
  */
 export function errorsNote(x, o = {}) {
   const b = x.basis || {};
+  const n = (/** @type {number} */ k) => Number(k).toLocaleString('en-US');
   const hours = b.hours ?? (typeof x.since === 'string' && /^last (\d+) h$/.exec(x.since)?.[1]);
   const lvl = b.level === 'error' || b.level === 'warn' ? `${b.levelField || 'level'} = ${b.level}${b.level === 'warn' ? ' or worse' : ''}`
     : b.level === 'pattern' ? 'messages that look like errors (no level field)' : b.level === 'any' ? 'any level' : '';
-  const svc = b.services?.length ? `services ${b.services.join(', ')}` : b.serviceCount ? `${b.serviceCount} service${b.serviceCount === 1 ? '' : 's'}` : b.level ? 'any service' : '';
-  const distinct = b.distinct5xx ?? (Array.isArray(x.endpoints) && x.endpoints.some((/** @type {any} */ e) => e.records5xx != null && e.errors5xx < e.records5xx));
+  const shown = (b.services || []).slice(0, 3);
+  const more = (b.services?.length || 0) - shown.length + (b.servicesNotShown || 0);
+  const svc = shown.length ? `services ${shown.join(', ')}${more ? ` and ${n(more)} more` : ''}` : b.serviceCount ? `${n(b.serviceCount)} service${b.serviceCount === 1 ? '' : 's'}`
+    : b.servicesNotShown ? `${n(b.servicesNotShown)} service${b.servicesNotShown === 1 ? '' : 's'} (names not shown)` : b.level ? 'any service' : '';
+  // per endpoint: distinct trace ids where errors5xx < records5xx, records elsewhere
+  const eps = (Array.isArray(x.endpoints) ? x.endpoints : []).filter((/** @type {any} */ e) => e.records5xx != null && e.errors5xx != null);
+  const nd = eps.filter((/** @type {any} */ e) => e.errors5xx < e.records5xx).length;
+  const doubled = b.doubled ?? (nd > 0 || !!x.twinTraces || !!x.doubleRecords?.doubled);
+  const why = x.basis ? 'two records per failed request' : 'some failed requests had two records';
+  const basis5xx = b.accessFilter && doubled ? '5xx here = 5xx records that pass --access-filter (one per request).'
+    : nd && nd === eps.length ? `5xx here = distinct trace ids (${why}).`
+      : nd ? `5xx here = distinct trace ids for ${n(nd)} of ${n(eps.length)} endpoints (${why}), 5xx records for the others.`
+        : !eps.length && b.distinct5xx ? `5xx here = distinct trace ids (${why}).` : '5xx here = 5xx records.';
+  const tw = Number(x.twinTraces) || 0;
   return [
-    `Error records in the same traces as the 5xx responses${hours ? `, last ${hours} h` : ''}${b.tracesPerEndpoint ? ` (up to ${b.tracesPerEndpoint} traces per endpoint)` : ''}${lvl || svc ? `; ${[lvl, svc].filter(Boolean).join(', ')}` : ''}.`,
+    `Error records in the same traces as the 5xx responses${hours ? `, last ${hours} h` : ''}${b.tracesPerEndpoint ? ` (up to ${n(b.tracesPerEndpoint)} traces per endpoint)` : ''}${lvl || svc ? `; ${[lvl, svc].filter(Boolean).join(', ')}` : ''}.`,
     'A trace id that unrelated requests share (a resent request id) is skipped, so one request\'s error never lands on another.',
-    x.twinTraces ? `Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: ${Number(x.twinTraces).toLocaleString('en-US')} trace ids.` : '',
-    distinct ? '5xx here = distinct trace ids (each failed request had two records).' : '5xx here = 5xx records.',
+    tw ? `Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: ${n(tw)} trace id${tw === 1 ? '' : 's'}.` : '',
+    basis5xx,
     `These counts cover ${hours ? `the last ${hours} h` : 'the export window of the error texts'}, so they can differ from the Server errors table, which covers the report window.`,
+    doubled && !b.accessFilter ? 'The Server errors table counts records, so with two records per request it may be about doubled.' : '',
     'Digits, UUIDs, e-mails and secret-looking values are masked.',
     o.includeTexts ? 'Masking is a safety net: read errors.json before you share a report with these texts.' : '',
   ].filter(Boolean).join(' ');

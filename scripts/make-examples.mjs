@@ -99,7 +99,7 @@ const errors = {
   note: 'Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = 5xx records. Digits, UUIDs, e-mails and secret-looking values masked.',
   fields: { trace: 'trace.id', error: 'error.message', level: 'log.level' },
   twinTraces: Math.round(pay5 * 0.9),
-  basis: { distinct5xx: false, level: 'error', levelField: 'log.level', tracesPerEndpoint: 300, hours: 24 },
+  basis: { distinct5xx: false, doubled: true, accessFilter: true, level: 'error', levelField: 'log.level', tracesPerEndpoint: 300, hours: 24 },
   endpoints: [
     { method: 'POST', path: '/api/v1/payments', errors5xx: pay5, records5xx: pay5, traces: Math.min(pay5, 300),
       messages: [

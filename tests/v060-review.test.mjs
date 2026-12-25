@@ -158,14 +158,21 @@ test('--errors: 5xx = distinct trace ids only for doubled records without --acce
   const plain = await collectErrors(esErr([], { twin: false }), { ...ES });
   assert.equal(plain.endpoints[0].errors5xx, 8, 'no twins, no doubling: every 5xx record is a request (retries share a trace id)');
   assert.match(plain.note, /5xx = 5xx records/);
+  assert.deepEqual(plain.basis, { distinct5xx: false, doubled: false, accessFilter: false, level: plain.basis.level, ...(plain.basis.levelField ? { levelField: plain.basis.levelField } : {}), tracesPerEndpoint: 300, hours: plain.basis.hours });
+  assert.ok(Number.isInteger(plain.basis.hours) && plain.basis.hours >= 1);
   const doubled = await collectErrors(esErr([], { twin: false }), { ...ES, doubled: true });
   assert.equal(doubled.endpoints[0].errors5xx, 4);
   assert.match(doubled.note, /5xx = distinct trace ids/);
+  assert.equal(doubled.basis.distinct5xx, true);
+  assert.equal(doubled.basis.doubled, true);
   const twin = await collectErrors(esErr([]), { ...ES });
   assert.equal(twin.endpoints[0].errors5xx, 4);
   const filtered = await collectErrors(esErr([]), { ...ES, accessFilter: 'message.keyword:"Request"', doubled: true });
   assert.equal(filtered.endpoints[0].errors5xx, 8, '--access-filter already keeps one record per request');
   assert.equal(filtered.endpoints[0].records5xx, 8);
+  assert.equal(filtered.basis.accessFilter, true);
+  assert.equal(filtered.basis.distinct5xx, false);
+  assert.equal(twin.basis.doubled, true, 'twins: records are doubled');
 });
 
 /** fake VictoriaLogs for collectVlErrors: T1 plain, T2 twin unless twin: false */
@@ -197,6 +204,10 @@ test('--errors (VictoriaLogs): with --access-filter the twin part leaves the acc
   const r4 = await collectVlErrors(vlErr([], { twin: false }), { ...VL, doubled: true });
   assert.equal(r4.endpoints[0].errors5xx, 4);
   assert.equal(r4.endpoints[0].records5xx, 8);
+  assert.equal(r4.basis.distinct5xx, true);
+  assert.equal(r.basis.accessFilter, true);
+  assert.equal(r2.basis.doubled, true);
+  assert.equal(r3.basis.doubled, false);
 });
 
 // ---------- reports without a spec, CLI flags, Node note ----------

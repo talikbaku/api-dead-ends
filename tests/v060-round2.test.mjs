@@ -489,7 +489,7 @@ test('error-text note: built from validated data (window, traces, level, service
     endpoints: [{ method: 'get', path: '/x'.repeat(400), errors5xx: 5, records5xx: 10, messages: [{ text: 't', count: 5 }] }] };
   const a = errorsAllowList(j, { includeTexts: true });
   assert.doesNotMatch(a.note, /free note/);
-  assert.match(a.note, /last 24 h \(up to 300 traces per endpoint\); log\.level = error, services payments-api\./);
+  assert.match(a.note, /last 24 h \(up to 300 traces per endpoint\); log\.level = error, services payments-api and 1 more\./, 'an invalid name is counted, not shown');
   assert.match(a.note, /logged twice.*59 trace ids/);
   assert.match(a.note, /5xx here = distinct trace ids/);
   assert.match(a.note, /can differ from the Server errors table/);
@@ -499,7 +499,7 @@ test('error-text note: built from validated data (window, traces, level, service
   assert.equal(a.endpoints[0].method, 'OTHER');
   assert.equal(a.endpoints[0].path.length, 512);
   const h = errorsAllowList(j, { includeTexts: false, hideServices: true });
-  assert.match(h.note, /log\.level = error, 1 service\./);
+  assert.match(h.note, /log\.level = error, 2 services\./);
   assert.doesNotMatch(JSON.stringify(h), /payments-api/);
   assert.doesNotMatch(h.note, /read errors\.json/);
   // an old file without basis: what can be derived
@@ -540,4 +540,33 @@ test('report.md prints the whole error-text note (not cut at 400 characters)', (
   const errors = errorsAllowList({ since: 'last 24 h', twinTraces: 5, basis: { distinct5xx: true, level: 'error', levelField: 'log.level', tracesPerEndpoint: 300, hours: 24 }, endpoints: [{ method: 'GET', path: '/a', errors5xx: 1, records5xx: 2, messages: [{ text: 'x', count: 1 }] }] }, { includeTexts: true });
   assert.ok(errors.note.length > 400);
   assert.match(toMarkdown(r, { errors }), /read errors\.json before you share a report with these texts\./);
+});
+
+// ---------- round 7: what the 5xx count of the error texts means ----------
+
+test('error-text note: access filter, doubled records, per-endpoint basis, old files, many services, hidden level fields, integers', () => {
+  const ep = (e5, r5) => ({ method: 'GET', path: '/a', errors5xx: e5, records5xx: r5 });
+  const af = errorsAllowList({ basis: { doubled: true, accessFilter: true, distinct5xx: false }, twinTraces: 1, endpoints: [ep(8, 8)] });
+  assert.match(af.note, /5xx here = 5xx records that pass --access-filter \(one per request\)\./);
+  assert.match(af.note, /read once: 1 trace id\./, 'singular');
+  assert.doesNotMatch(af.note, /may be about doubled/);
+  const dbl = errorsAllowList({ basis: { doubled: true, accessFilter: false, distinct5xx: true }, endpoints: [ep(4, 8), ep(3, 3)] });
+  assert.match(dbl.note, /5xx here = distinct trace ids for 1 of 2 endpoints \(two records per failed request\), 5xx records for the others\./);
+  assert.match(dbl.note, /The Server errors table counts records, so with two records per request it may be about doubled\./);
+  const old = errorsAllowList({ endpoints: [ep(4, 8)] });
+  assert.match(old.note, /distinct trace ids \(some failed requests had two records\)/);
+  const many = errorsAllowList({ basis: { level: 'error', services: ['a1', 'b2', 'c3', 'd4', 'e5'] }, endpoints: [] });
+  assert.match(many.note, /services a1, b2, c3 and 2 more\./);
+  const hid = errorsAllowList({ basis: { level: 'error', levelField: 'customer_slug_x', services: ['a1', 'b2'] }, endpoints: [] }, { hideServices: true });
+  assert.match(hid.note, /; level = error, 2 services\./);
+  assert.equal(errorsAllowList({ basis: { level: 'error', levelField: 'log.level' }, endpoints: [] }, { hideServices: true }).basis.levelField, 'log.level');
+  const bad = errorsAllowList({ basis: { level: 'any', hours: 2.5, tracesPerEndpoint: 0, serviceCount: -3 }, endpoints: [] }).basis;
+  assert.deepEqual(bad, { level: 'any' });
+});
+
+test('report.md prints notes up to 2,000 characters', () => {
+  const r = classify([], { title: 't', version: '1', base: '', ops: [] });
+  r.totals.requests = 1;
+  const md = toMarkdown(r, { errors: { note: 'x'.repeat(1990) + 'END', endpoints: [{ method: 'GET', path: '/a', errors5xx: 1, messages: [] }] } });
+  assert.ok(md.includes('xEND'));
 });

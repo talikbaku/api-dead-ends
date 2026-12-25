@@ -331,7 +331,7 @@ export async function collectErrors(search, o) {
     fields: { trace: o.traceField, error: o.errorField, ...(o.levelField && level !== 'any' ? { level: o.levelField } : {}) },
     ...(twins ? { twinTraces: twins } : {}),
     // how the texts were read, as data (the report builds its note from this, never from free text)
-    basis: { distinct5xx: distinctUsed, level: level === 'any' || !o.levelField ? 'any' : level, ...(o.levelField && level !== 'any' ? { levelField: o.levelField } : {}),
+    basis: { distinct5xx: distinctUsed, doubled: twins > 0 || !!o.doubled, accessFilter: !!o.accessFilter, level: level === 'any' || !o.levelField ? 'any' : level, ...(o.levelField && level !== 'any' ? { levelField: o.levelField } : {}),
       ...(o.errorService ? { services: String(o.errorService).split(',').map((x) => x.trim()).filter(Boolean) } : {}), tracesPerEndpoint: 300, hours },
     endpoints,
   };

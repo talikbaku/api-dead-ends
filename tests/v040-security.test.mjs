@@ -86,6 +86,7 @@ test('--errors (VictoriaLogs): error level only when a level field exists', asyn
   assert.equal(r.fields.level, 'level');
   assert.match(r.note, /level = error/);
   assert.match(r.note, /any service/);
+  assert.deepEqual(r.basis, { distinct5xx: false, doubled: false, accessFilter: false, level: 'error', levelField: 'level', tracesPerEndpoint: 300, hours: 24 });
 });
 
 test('--errors (VictoriaLogs): without a level field, only error-looking messages', async () => {
@@ -93,6 +94,7 @@ test('--errors (VictoriaLogs): without a level field, only error-looking message
   const r = await collectVlErrors(fakeErr(calls), { ...ERR_BASE });
   assert.ok(msgQuery(calls).includes(`_msg:~${JSON.stringify(DEFAULT_ERROR_MATCH)}`));
   assert.match(r.note, /message matches an error pattern/);
+  assert.equal(r.basis.level, 'pattern');
   assert.equal(r.endpoints[0].messages[0].text, 'Error: db timeout after {n} ms');
 });
 
@@ -101,6 +103,7 @@ test('--errors (VictoriaLogs): --error-service narrows, --error-level any remove
   const r = await collectVlErrors(fakeErr(calls, { level: true }), { ...ERR_BASE, errorService: 'app,worker' });
   assert.match(msgQuery(calls), /container_name:in\("app","worker"\)/);
   assert.match(r.note, /services: app,worker/);
+  assert.deepEqual(r.basis.services, ['app', 'worker']);
   calls = [];
   await collectVlErrors(fakeErr(calls, { level: true }), { ...ERR_BASE, errorLevel: 'any', serviceField: 'service.name', errorService: 'app' });
   assert.doesNotMatch(msgQuery(calls), /level:~|_msg:~/);

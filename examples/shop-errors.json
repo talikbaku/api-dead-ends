@@ -9,6 +9,8 @@
   "twinTraces": 59,
   "basis": {
     "distinct5xx": false,
+    "doubled": true,
+    "accessFilter": true,
     "level": "error",
     "levelField": "log.level",
     "tracesPerEndpoint": 300,
