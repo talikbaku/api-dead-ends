@@ -1,4 +1,5 @@
 // @ts-check
+import { hideSegment } from './words.mjs';
 // CI baseline: known shadow endpoints. CI fails only on new ones.
 
 /** @param {ReturnType<typeof import('./classify.mjs').classify>} r */
@@ -37,13 +38,29 @@ export function compareBaseline(r, base, opt = {}) {
   return { fail, newShadow, depGrowth };
 }
 
-/** Whether `old` fits `cur` segment by segment, a {word} in `cur` standing for any word not in the spec. @param {string} cur key with {word} segments @param {string} old the other key @param {Set<string>} [vocab] */
+/**
+ * Whether `old` fits `cur` segment by segment: a segment of `cur` with {word} becomes an anchored pattern (literal
+ * parts escaped, each {word} any text up to the next `/`), and what a {word} stands for must not be a spec word or a
+ * parameter — hiding never turns those into {word}. Works for {word}.json, {word}:verb and spaced or encoded words.
+ * @param {string} cur key with {word} segments @param {string} old the other key @param {Set<string>} [vocab]
+ */
 function wordMatch(cur, old, vocab = new Set()) {
   const a = cur.split('/'), b = String(old).split('/');
   if (a.length !== b.length) return false;
-  // {word} stands for a word that is not in the spec: folding and hiding never turn a spec word into {word}
-  return a.every((x, i) => { if (x === b[i]) return true; if (!x.endsWith('{word}') || x.slice(0, -6) !== b[i].slice(0, x.length - 6)) return false;
-    const lit = b[i].slice(x.length - 6); return /^[a-z][a-z_-]{1,40}$/i.test(lit) && !vocab.has(lit.toLowerCase()); });
+  return a.every((x, i) => {
+    if (x === b[i]) return true;
+    if (!x.includes('{word}')) return false;
+    // a whole {word} segment stands only for a segment that hiding turns into {word} (not {word}:cancel, not {id})
+    if (x === '{word}') return hideSegment(b[i], vocab) === '{word}' && b[i] !== '{id}';
+    const re = new RegExp(`^${x.split('{word}').map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([^/]{1,200})')}$`);
+    const m = re.exec(b[i]);
+    if (!m) return false;
+    return m.slice(1).every((c) => {
+      let d = c;
+      try { d = decodeURIComponent(c); } catch { /* opaque: compare as is */ }
+      return c === '{word}' || (!/[{}]/.test(c) && !vocab.has(d.toLowerCase()));
+    });
+  });
 }
 
 /** Key with every named path parameter written as {id} ({word} stays: it stands for a folded word, not a parameter). @param {string} k */

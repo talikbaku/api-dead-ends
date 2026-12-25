@@ -11,6 +11,7 @@ import { addDur } from './duration.mjs';
 import { matchOp } from './spec.mjs';
 import { noiseKind } from './classify.mjs';
 import { addRow } from './usage.mjs';
+import { isIdSegment } from './template.mjs';
 
 /** A literal word: letters, `_` and `-`, 2–41 characters (the same shape classify.mjs treats as a word on a parameter). */
 export const WORD = /^[a-z][a-z_-]{1,40}$/i;
@@ -23,35 +24,64 @@ const foreignParam = (/** @type {string} */ seg, /** @type {Set<string>} */ voca
   PARAM.test(seg) && seg !== '{id}' && seg !== '{word}' && !vocab.has(seg.toLowerCase());
 
 /**
- * Lowercase segments of the spec's base path and operation paths: literal words and `{param}` names.
+ * Lowercase segments of the spec's base path and operation paths: literal words and `{param}` names, and the literal
+ * parts of segments with `.` or `:`.
  * @param {{ base?: string, ops?: Array<{ path: string }> }} spec @returns {Set<string>}
  */
 export function specVocabulary(spec) {
   const out = new Set();
   for (const p of [spec?.base || '', ...(spec?.ops || []).map((o) => o.path)]) {
-    for (const seg of String(p).split('/')) if (seg) out.add(seg.toLowerCase());
+    for (const seg of String(p).split('/')) {
+      if (!seg) continue;
+      out.add(seg.toLowerCase());
+      // the literal parts of `orders:cancel`, `files:batchGet`, `readme.md` are spec words too ({param} parts are not)
+      if (/[.:]/.test(seg)) for (const x of seg.split(/[.:]/)) if (x && !/[{}]/.test(x)) out.add(x.toLowerCase());
+    }
   }
   return out;
 }
 
 /** File extensions kept after a hidden word (`/{word}.json`). */
 const COMMON_EXT = new Set(['json', 'xml', 'csv', 'txt', 'html', 'htm', 'pdf', 'xlsx', 'xls', 'zip', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'js', 'css', 'map', 'yaml', 'yml', 'md', 'ics', 'rss', 'atom']);
+/** A word-ish part before an extension or a verb: letters, digits, `_`, `-`, at most 64 characters. */
+const PART = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
- * --words hide for a segment with dots or colons (`report.pdf`, `orders:cancel`): each word part not in the spec's
- * vocabulary becomes {word}; after a dot a common file extension is kept, after a colon (a custom verb) only a spec
- * word. A whole segment that is a spec literal stays. Other segments: unchanged (returned as is).
- * @param {string} seg @param {Set<string>} vocab @returns {string}
+ * --words hide for one path segment (not the first). The segment is percent-decoded first (an invalid escape makes it
+ * opaque). It is kept only when it is a spec literal, a spec `{param}`, `{id}`/`{word}`, a short version (`v2`) or made
+ * only of spec words joined by `.` or `:`. An ID-like segment becomes `{id}`, a foreign `{name}` `{id}`. Otherwise:
+ * `<part>.<common extension>` → `{word}.json`, `<part>:<spec verb>` → `{word}:cancel` (a spec word part stays), and
+ * anything else — a plain word, spaces, punctuation, non-ASCII letters, letters mixed with digits, other shapes —
+ * becomes `{word}`. Idempotent: hiding a hidden segment changes nothing.
+ * @param {string} seg @param {Set<string>} vocab from specVocabulary() @returns {string}
  */
-export function hideInSegment(seg, vocab) {
-  if (!/[.:]/.test(seg) || vocab.has(seg.toLowerCase())) return seg;
-  const parts = seg.split(/([.:])/);
-  return parts.map((t, k) => {
-    if (k % 2 === 1 || !t || !WORD.test(t) || vocab.has(t.toLowerCase())) return t;
-    if (k > 0 && parts[k - 1] === '.' && COMMON_EXT.has(t.toLowerCase())) return t;
-    return '{word}';
-  }).join('');
+export function hideSegment(seg, vocab) {
+  if (!seg) return seg;
+  if (seg === '{id}' || seg === '{word}') return seg;
+  if (PARAM.test(seg)) return foreignParam(seg, vocab) ? '{id}' : seg;
+  let d = seg;
+  if (seg.includes('%')) {
+    if (/%(?![0-9a-f]{2})/i.test(seg)) return '{word}';
+    try { d = decodeURIComponent(seg); } catch { return '{word}'; }
+  }
+  const low = d.toLowerCase();
+  if (vocab.has(low)) return d === seg ? seg : d;
+  if (/^v\d{1,3}$/i.test(d)) return seg;
+  const parts = low.split(/[.:]/);
+  if (parts.length > 1 && parts.every((x) => x && vocab.has(x))) return d;
+  if (isIdSegment(d)) return '{id}';
+  // a part: a spec word or {param} stays, {word}/{id} stays (idempotent), anything else is hidden
+  const part = (/** @type {string} */ x) => (x === '{word}' || x === '{id}' || (PARAM.test(x) && !foreignParam(x, vocab)) ? x
+    : PARAM.test(x) ? '{word}' : vocab.has(x.toLowerCase()) ? x : '{word}');
+  let m = /^([^.:]+)\.([A-Za-z0-9]{1,8})$/.exec(d);
+  if (m && (PART.test(m[1]) || PARAM.test(m[1])) && COMMON_EXT.has(m[2].toLowerCase())) return `${part(m[1])}.${m[2]}`;
+  m = /^([^.:]+):([A-Za-z][A-Za-z0-9_-]{0,63})$/.exec(d);
+  if (m && (PART.test(m[1]) || PARAM.test(m[1])) && vocab.has(m[2].toLowerCase())) return `${part(m[1])}:${m[2]}`;
+  return '{word}';
 }
+
+/** @deprecated name kept for callers: see hideSegment. @param {string} seg @param {Set<string>} vocab */
+export const hideInSegment = hideSegment;
 
 /**
  * Replace words that are not in the vocabulary with {word}, and parameter names that are not in the spec with {id}
@@ -63,9 +93,7 @@ export function maskWords(path, vocab) {
   return String(path).split('/').map((seg) => {
     if (!seg) return seg;
     if (first) { first = false; return seg; }
-    if (foreignParam(seg, vocab)) return '{id}';
-    if (WORD.test(seg)) return vocab.has(seg.toLowerCase()) ? seg : '{word}';
-    return hideInSegment(seg, vocab);
+    return hideSegment(seg, vocab);
   }).join('/');
 }
 
@@ -107,9 +135,10 @@ export function foldWords(rows, spec, opt = {}) {
       s.forEach((seg, j) => {
         if (!seg) return;
         if (first) { first = false; return; }
-        if (foreignParam(seg, vocab)) idMark.add(`${i}#${j}`);
-        else if (isWord(seg)) mark.add(`${i}#${j}`);
-        else { const h = hideInSegment(seg, vocab); if (h !== seg) partMark.set(`${i}#${j}`, h); }
+        const h = hideSegment(seg, vocab);
+        if (h === '{word}') mark.add(`${i}#${j}`);
+        else if (h === '{id}' && seg !== '{id}') idMark.add(`${i}#${j}`);
+        else if (h !== seg) partMark.set(`${i}#${j}`, h);
       });
     });
   } else {

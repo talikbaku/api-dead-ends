@@ -257,7 +257,7 @@ test('errors.json: an `op` in the file is dropped and re-derived; `op` is escape
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!r.stdout.includes(evil), extra.join(' ') || 'no spec');
     const eps = JSON.parse(r.stdout).data.errors.endpoints;
-    if (extra.length) assert.equal(eps[0].op, '/api/orders/{id}', 'derived from the spec');
+    if (extra.length) assert.equal(eps[0].op ?? eps[0].path, '/api/orders/{id}', 'derived from the spec (or the hidden path is the operation)');
     assert.equal('op' in eps[1], false);
   }
   assert.equal(envelope('t', { op: 'a b' }).data.op, 'a%20b');
@@ -583,7 +583,12 @@ test('error-text note: doubled records counted as records (no filter) say the co
   // doubleCheck false in basis but the file's check fired: never "one per request"
   const fo = errorsAllowList({ basis: { doubleCheck: false, accessFilter: true }, doubleRecords: { doubled: true, accessFilter: true }, endpoints: [ep] });
   assert.doesNotMatch(fo.note, /one per request/);
-  assert.match(fo.note, /check the filter/);
+  assert.match(fo.note, /see the warning below/, 'md/html: the warning box right below gives the advice');
+  assert.doesNotMatch(fo.note, /check the filter/);
+  assert.match(dataOnlyReport(/** @type {any} */ (classify([], { title: 't', version: '1', base: '', ops: [] })), { errors: fo }).data.errors.note, /check the filter/, 'agent JSON: no box, the advice stays');
+  // twins alone: no "may be about doubled"
+  assert.doesNotMatch(errorsAllowList({ basis: { doubled: true, doubleCheck: false, accessFilter: false, distinct5xx: false }, twinTraces: 3, endpoints: [ep] }).note, /may be about doubled/);
+  assert.equal(errorsAllowList({ twinTraces: -5, endpoints: [] }).twinTraces, undefined, 'negative twinTraces dropped');
   assert.equal((fo.note.match(/may be about doubled/g) || []).length, 1);
 });
 
@@ -619,18 +624,45 @@ test('round 9: agent JSON keeps the whole note; md warning with a filter; hidden
     const all = [r.stdout, r.stderr, agent, md, ...['report.json', 'report.html'].map((f) => readFileSync(join(dir, 'rep', f), 'utf8'))].join('\n');
     for (const w of ['zzdotword', 'zzcolonword', 'qqreport', 'zzerrword']) assert.ok(!all.includes(w), `${spec.join(' ') || 'no spec'}: ${w}`);
     assert.ok(all.includes('{word}.json'), 'a common extension is kept');
-    assert.ok(all.includes('{word}:{word}') || all.includes('%7Bword%7D'), 'a colon verb not in the spec is hidden');
+    assert.ok(!all.includes(':run'), 'a colon verb not in the spec is hidden with its segment');
   }
   assert.match(errorsAllowList(errorsAllowList({ basis: { level: 'error', services: Array.from({ length: 12 }, (_, i) => `s${i}`) }, endpoints: [] }, { hideServices: true }), { hideServices: true }).note, /12 services/);
 });
 
-import { hideInSegment } from '../src/words.mjs';
-test('hideInSegment: word parts hidden, common extensions and spec words kept', () => {
-  const vocab = new Set(['orders:cancel', 'run', 'export']);
-  assert.equal(hideInSegment('zzdotword.json', vocab), '{word}.json');
-  assert.equal(hideInSegment('zzcolonword:run', vocab), '{word}:run', 'a verb in the spec stays');
-  assert.equal(hideInSegment('zzcolonword:wipe', vocab), '{word}:{word}');
-  assert.equal(hideInSegment('orders:cancel', vocab), 'orders:cancel', 'a spec literal stays whole');
-  assert.equal(hideInSegment('export.zzext', vocab), 'export.{word}');
-  assert.equal(hideInSegment('v1.2', vocab), 'v1.2');
+import { hideSegment, specVocabulary } from '../src/words.mjs';
+import { loadSpec } from '../src/spec.mjs';
+test('hideSegment: kept only for spec words, IDs, versions; {word}.ext and {word}:verb shapes; everything else {word}; idempotent', () => {
+  const vocab = specVocabulary(loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: {
+    '/v1/orders/{orderId}:cancel': { post: {} }, '/v1/files:batchGet': { post: {} }, '/docs/readme.md': { get: {} }, '/export/orders.csv': { get: {} } } }));
+  for (const w of ['cancel', 'batchget', 'readme', 'md', 'orders.csv']) assert.ok(vocab.has(w), w);
+  const cases = [
+    ['zzdotword.json', '{word}.json'], ['zzcolonword:cancel', '{word}:cancel'], ['zzcolonword:batchGet', '{word}:batchGet'],
+    ['zzcolonword:wipe', '{word}'], ['orders.csv', 'orders.csv'], ['files:batchGet', 'files:batchGet'], ['orders.json', 'orders.json'],
+    ['readme.md', 'readme.md'], ['{orderId}:cancel', '{orderId}:cancel'], ['{customer}.json', '{word}.json'], ['{customer}', '{id}'],
+    ['north bakery', '{word}'], ['north%20bakery', '{word}'], ['North%2Dbakery', '{word}'], ['bad%zzescape', '{word}'], ['caf%C3%A9', '{word}'],
+    ['a+b', '{word}'], ['x=1', '{word}'], ["o'neil", '{word}'], ['café', '{word}'], ['abc12', '{word}'], ['a.b.c', '{word}'], ['zz.json.bak', '{word}'],
+    ['v2', 'v2'], ['12345', '{id}'], ['orders', 'orders'], ['ORDERS', 'ORDERS'], ['%6Frders', 'orders'], ['zzword', '{word}'], ['{word}', '{word}'], ['{id}', '{id}'],
+  ];
+  for (const [seg, want] of cases) {
+    assert.equal(hideSegment(seg, vocab), want, seg);
+    assert.equal(hideSegment(hideSegment(seg, vocab), vocab), want, `idempotent: ${seg}`);
+  }
+});
+
+test('baseline both ways with {word}.json, {word}:verb and spaced or encoded words; a new route is still caught', () => {
+  const vocab = specVocabulary(loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders/{id}:cancel': { post: {} }, '/api/reports': { get: {} } } }));
+  const run = (path, method = 'GET') => /** @type {any} */ ({ shadow: [{ method, path, calls: 1 }], endpoints: [] });
+  const known = (cur, old, method = 'GET') => compareBaseline(run(cur, method), { shadow: [`${method} ${old}`] }, { vocab }).newShadow.length === 0;
+  // hidden run vs shown baseline, and the other way
+  for (const [hidden, shown, m] of [['/api/files/{word}.json', '/api/files/north-bakery.json'], ['/api/jobs/{word}:cancel', '/api/jobs/blue-kiosk:cancel', 'POST'],
+    ['/api/shops/{word}/x', '/api/shops/north bakery/x'], ['/api/shops/{word}/x', '/api/shops/north%20bakery/x'], ['/api/shops/{word}/x', '/api/shops/zz:wipe/x']]) {
+    assert.ok(known(hidden, shown, m), `run ${hidden} vs baseline ${shown}`);
+    assert.ok(known(shown, hidden, m), `run ${shown} vs baseline ${hidden}`);
+  }
+  // genuinely new: a spec word is not a {word}, other extensions and shapes stay apart
+  assert.ok(!known('/api/files/reports.json', '/api/files/{word}.json'), 'reports is a spec word');
+  assert.ok(!known('/api/files/{word}.json', '/api/files/{word}.xml'));
+  assert.ok(!known('/api/jobs/{word}:cancel', '/api/jobs/{word}', 'POST'));
+  assert.ok(!known('/api/shops/{word}/x', '/api/shops/{id}/x'), 'a parameter is not a word');
+  assert.ok(!known('/api/shops/{word}/y', '/api/shops/north bakery/x'));
 });

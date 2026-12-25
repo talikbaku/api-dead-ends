@@ -103,7 +103,7 @@ Undocumented paths can carry customer data: a slug, a name, a title. `--words` d
 | Mode | What happens | Default for |
 |---|---|---|
 | `fold` | a path position where 3 or more different words appear (same method, rest of the path equal) becomes `{word}`, calls summed | CLI `report` |
-| `hide` | every word after the first segment that is not a literal in the spec becomes `{word}`, also inside segments with dots or colons (`{word}.json`, `{word}:{word}`; a common file extension and a spec verb are kept); noise is listed as counts only | MCP, UTCP, CLI `report --data-only` (every output of the run) |
+| `hide` | every segment after the first is percent-decoded and kept only when it is a spec literal, a spec `{param}`, a short version (`v2`) or made only of spec words joined by `.`/`:`; an ID becomes `{id}`, a `{name}` not in the spec `{id}`; `<word>.<common extension>` becomes `{word}.json`, `<word>:<spec verb>` `{word}:cancel`; anything else (a word, spaces, punctuation, non-ASCII letters, letters mixed with digits, other shapes) becomes `{word}`. Noise is listed as counts only | MCP, UTCP, CLI `report --data-only` (every output of the run) |
 | `show` | paths as they came (0.3.0 behaviour) | — |
 
 Under `fold` a word seen in only one or two paths is **still shown**: there is nothing to fold it with. If your logs mix in other apps (a redirect service, a status page), filter by host (`fetch victorialogs --host`) or use `--words hide`. Words that are literals in your spec are never folded. In the "possibly separate routes" list words that are not in the spec are shown as `{word}` unless you pass `--words show`. `usage.csv` itself is never changed; folding happens when the report is built. Old baselines with literal words still match folded paths.

@@ -113,7 +113,7 @@ function basisOf(b, hideServices) {
 
 /**
  * The note shown with error texts, built only from validated data (the file's own note is never passed on).
- * @param {any} x allow-listed errors object @param {{ includeTexts?: boolean }} o
+ * @param {any} x allow-listed errors object @param {{ includeTexts?: boolean, agent?: boolean }} o agent: no warning box follows
  */
 export function errorsNote(x, o = {}) {
   const b = x.basis || {};
@@ -128,19 +128,19 @@ export function errorsNote(x, o = {}) {
   // per endpoint: distinct trace ids where errors5xx < records5xx, records elsewhere
   const eps = (Array.isArray(x.endpoints) ? x.endpoints : []).filter((/** @type {any} */ e) => e.records5xx != null && e.errors5xx != null);
   const nd = eps.filter((/** @type {any} */ e) => e.errors5xx < e.records5xx).length;
-  // two signals, kept apart: twins (two records of one request seen in the traces) and the double-record check
-  // (5xx records vs distinct trace ids over the last hour; it still fires when --access-filter did not help)
-  const twinsSeen = b.doubled === true || nd > 0 || !!x.twinTraces;
+  // the double-record check (5xx records vs distinct trace ids over the last hour) is kept apart from twins: it still
+  // fires when --access-filter did not help; twins alone already make the error-text counts per request
   const check = b.doubleCheck === true || !!x.doubleRecords?.doubled;
-  const doubled = twinsSeen || check;
   const why = x.basis ? 'two records per failed request' : 'some failed requests had two records';
   const distinctAll = nd && nd === eps.length;
-  const basis5xx = b.accessFilter && check ? '5xx here = 5xx records that pass --access-filter; the double-record check still saw about two records per request, so these counts and the Server errors table may be about doubled — check the filter.'
+  // md and html show a warning box right below when the file has the check's counts: the advice is said there
+  const box = !!x.doubleRecords?.doubled && !o.agent;
+  const basis5xx = b.accessFilter && check ? `5xx here = 5xx records that pass --access-filter; the double-record check still saw about two records per request, so these counts and the Server errors table may be about doubled — ${box ? 'see the warning below' : 'check the filter'}.`
     : b.accessFilter ? '5xx here = 5xx records that pass --access-filter (one per request).'
       : distinctAll ? `5xx here = distinct trace ids (${why}).`
         : nd ? `5xx here = distinct trace ids for ${n(nd)} of ${n(eps.length)} endpoints (${why}), 5xx records for the others.`
           : !eps.length && b.distinct5xx ? `5xx here = distinct trace ids (${why}).`
-            : doubled ? '5xx here = 5xx records; with two records per request these counts and the Server errors table may be about doubled.' : '5xx here = 5xx records.';
+            : check ? '5xx here = 5xx records; with two records per request these counts and the Server errors table may be about doubled.' : '5xx here = 5xx records.';
   const saidDoubled = /may be about doubled/.test(basis5xx);
   const tw = Number(x.twinTraces) || 0;
   // the "5xx here" sentence first: it is what a reader (or an agent with a short budget) needs
@@ -150,7 +150,8 @@ export function errorsNote(x, o = {}) {
     'A trace id that unrelated requests share (a resent request id) is skipped, so one request\'s error never lands on another.',
     tw ? `Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: ${n(tw)} trace id${tw === 1 ? '' : 's'}.` : '',
     `These counts cover ${hours ? `the last ${hours} h` : 'the export window of the error texts'}, so they can differ from the Server errors table, which covers the report window.`,
-    doubled && !b.accessFilter && !saidDoubled ? 'The Server errors table counts records, so with two records per request it may be about doubled.' : '',
+    // only when the check fired or distinct counting was used (twins alone: the error-text counts are already per request)
+    (check || nd > 0 || b.distinct5xx) && !b.accessFilter && !saidDoubled ? 'The Server errors table counts records, so with two records per request it may be about doubled.' : '',
     'Digits, UUIDs, e-mails and secret-looking values are masked.',
     o.includeTexts ? 'Masking is a safety net: read errors.json before you share a report with these texts.' : '',
   ].filter(Boolean).join(' ');
@@ -170,7 +171,7 @@ export function errorsAllowList(j, o = {}) {
     // `since` only in the tool's own form ("last 24 h") or as an ISO date; the note is the tool's fixed text, never
     // free text from the file
     since: typeof j.since === 'string' && (/^last \d{1,5} h$/.test(j.since) || /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/.test(j.since)) ? j.since : undefined,
-    twinTraces: num(j.twinTraces), textsLeftOut: j.textsLeftOut === true ? true : undefined,
+    twinTraces: Number.isInteger(j.twinTraces) && j.twinTraces >= 0 ? j.twinTraces : undefined, textsLeftOut: j.textsLeftOut === true ? true : undefined,
     basis: basisOf(j.basis, !!o.hideServices),
     doubleRecords: dr ? pick({ records5xx: num(dr.records5xx), traces: num(dr.traces), ratio: num(dr.ratio), doubled: dr.doubled === true, accessFilter: dr.accessFilter === true ? true : undefined }) : undefined,
     endpoints: j.endpoints.filter((/** @type {any} */ e) => e && typeof e === 'object').map((/** @type {any} */ e) => {
@@ -243,6 +244,6 @@ export function dataOnlyReport(r, extra = {}, opt = {}) {
   };
   const env = envelope('report', data, opt);
   // the error-text note is built only from validated fields: kept whole (clean() cuts free text at 300 characters)
-  if (env.data.errors && data.errors?.note) env.data.errors.note = stripUnsafe(data.errors.note, 2000);
+  if (env.data.errors && data.errors) env.data.errors.note = stripUnsafe(errorsNote(data.errors, { includeTexts: !!opt.includeErrorTexts && !data.errors.textsLeftOut, agent: true }), 2000);
   return env;
 }
