@@ -12,7 +12,7 @@ import { addDur } from './duration.mjs';
 import { matchOp } from './spec.mjs';
 import { noiseKind } from './classify.mjs';
 import { addRow } from './usage.mjs';
-import { isIdSegment } from './template.mjs';
+import { isIdSegment, safeVerb } from './template.mjs';
 
 /** A literal word: letters, `_` and `-`, 2–41 characters (the same shape classify.mjs treats as a word on a parameter). */
 export const WORD = /^[a-z][a-z_-]{1,40}$/i;
@@ -47,7 +47,11 @@ const COMMON_EXT = new Set(['json', 'xml', 'csv', 'txt', 'html', 'htm', 'pdf', '
 /** First path segments kept as they are under --words hide (an area of the app, not customer text). */
 export const AREA_NAMES = new Set(['api', 'apis', 'rest', 'graphql', 'gql', 'rpc', 'grpc', 'admin', 'internal', 'public', 'private', 'static', 'assets',
   'health', 'healthz', 'ready', 'readyz', 'live', 'livez', 'metrics', 'status', 'auth', 'oauth', 'oauth2', 'login', 'logout', 'app', 'web', 'mobile',
-  'docs', 'swagger', 'openapi', 'ws', 'webhook', 'webhooks', 'callback', 'callbacks', 'files', 'uploads', 'images', 'img', 'media', 'cdn', 'v', 'service', 'services']);
+  'docs', 'swagger', 'openapi', 'ws', 'robots.txt', 'favicon.ico', 'sitemap.xml', '.well-known', 'webhook', 'webhooks', 'callback', 'callbacks', 'files', 'uploads', 'images', 'img', 'media', 'cdn', 'v', 'service', 'services']);
+
+/** Developer words kept under --words hide in any position (the "debug/admin path answering 2xx" signal). */
+export const RISKY_WORDS = new Set(['debug', 'actuator', 'env', 'config', 'console', 'trace', 'pprof', 'vars', 'heapdump', 'phpinfo', 'api-docs',
+  'swagger', 'wp-admin', 'wp-login', '.env', '.git', 'server-status', 'admin', 'internal', 'metrics', 'robots.txt', 'favicon.ico', 'sitemap.xml', '.well-known']);
 
 /** A word-ish part before an extension or a verb: letters, digits, `_`, `-`, at most 64 characters. */
 const PART = /^[A-Za-z0-9_-]{1,64}$/;
@@ -74,15 +78,24 @@ export function hideSegment(seg, vocab, first = false) {
   }
   const low = d.toLowerCase();
   if (first && AREA_NAMES.has(low)) return d;
+  // developer words that signal a risky path (debug, actuator, .env …) stay visible anywhere: they are a security
+  // signal, not customer text
+  if (RISKY_WORDS.has(low) || RISKY_WORDS.has(low.split('.')[0]) || (low.startsWith('.') && RISKY_WORDS.has(low))) return d;
   if (vocab.has(low)) return d === seg ? seg : d;
   if (/^v\d{1,3}$/i.test(d)) return seg;
   const parts = low.split(/[.:]/);
   if (parts.length > 1 && parts.every((x) => x && vocab.has(x))) return d;
-  // Google-style `<id>:<verb>` (123:cancel, {id}:cancel): the id part is an ID, the verb stays only if it is a spec word
-  const iv = /^([^:/]+):([A-Za-z][A-Za-z0-9_-]{0,63})$/.exec(d);
-  if (iv && (iv[1] === '{id}' || PARAM.test(iv[1]) || isIdSegment(iv[1]))) {
-    const idPart = PARAM.test(iv[1]) && !foreignParam(iv[1], vocab) ? iv[1] : '{id}';
-    return vocab.has(iv[2].toLowerCase()) ? `${idPart}:${iv[2]}` : '{word}';
+  // Google-style `<id>:<verb>` (123:cancel, {id}:cancel): the id part is an ID; a spec verb stays, another plain verb
+  // becomes {word} ({id}:{word}), a token-like "verb" makes the whole segment {id}
+  const col = d.indexOf(':');
+  if (col > 0) {
+    const head = d.slice(0, col), verb = d.slice(col + 1);
+    if (head === '{id}' || PARAM.test(head) || isIdSegment(head)) {
+      const idPart = PARAM.test(head) && !foreignParam(head, vocab) ? head : '{id}';
+      if (verb === '{word}') return `${idPart}:{word}`;
+      if (!safeVerb(verb)) return '{id}';
+      return vocab.has(verb.toLowerCase()) ? `${idPart}:${verb}` : `${idPart}:{word}`;
+    }
   }
   if (isIdSegment(d)) return '{id}';
   // a part: a spec word or {param} stays, {word}/{id} stays (idempotent), anything else is hidden

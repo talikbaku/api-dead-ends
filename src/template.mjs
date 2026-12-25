@@ -65,13 +65,19 @@ export function templatePath(raw, opt = {}) {
     .split('/')
     .map((s) => {
       if (keep?.has(s)) return s;
-      // Google-style `<id>:<verb>` (/v1/orders/123:cancel): the id part becomes {id}, the verb stays
-      const iv = /^([^:]+):([A-Za-z][A-Za-z0-9_-]{0,63})$/.exec(s);
-      if (iv && isIdSegment(safeDecode(iv[1]))) return `{id}:${iv[2]}`;
+      // Google-style `<id>:<verb>` (/v1/orders/123:cancel): the id part becomes {id}; the verb stays only when it is a
+      // plain word (letters first, ≤ 41 characters, not ID- or token-like) — otherwise the whole segment is {id}
+      const col = s.indexOf(':');
+      if (col > 0 && isIdSegment(safeDecode(s.slice(0, col)))) return safeVerb(s.slice(col + 1)) ? `{id}:${s.slice(col + 1)}` : '{id}';
       return isIdSegment(safeDecode(s)) ? '{id}' : s;
     })
     .join('/');
   return p.length > max ? p.slice(0, max) : p;
+}
+
+/** A verb after `<id>:` that may stay readable. @param {string} v */
+export function safeVerb(v) {
+  return /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(v) && !isIdSegment(v);
 }
 
 /** @param {string} s */

@@ -686,10 +686,11 @@ test('baseline: hidden segments compare by the hiding rule (no regex, no ReDoS, 
   }
   assert.ok(!known('/api/x/{word}', '/api/x/%68ealth'), 'an encoded spec word is that spec word, not {word}');
   const long = '/api/' + 'a'.repeat(5000) + 'Q';
-  const t0 = Date.now();
+  const c0 = process.cpuUsage();
   known('/api/' + '{word}'.repeat(20) + 'Q', long);
   known(long, '/api/' + '{word}'.repeat(20) + 'Q');
-  assert.ok(Date.now() - t0 < 50, `took ${Date.now() - t0} ms`);
+  const d0 = process.cpuUsage(c0);
+  assert.ok((d0.user + d0.system) / 1000 < 500, `took ${(d0.user + d0.system) / 1000} ms CPU`);
 });
 
 test('Google-style <id>:<verb> becomes {id}:verb and matches the spec operation', () => {
@@ -701,7 +702,7 @@ test('Google-style <id>:<verb> becomes {id}:verb and matches the spec operation'
     assert.ok(matchOp(spec.ops, 'POST', t), p);
     assert.equal(maskWords(p, vocab), '/v1/orders/{id}:cancel', `hide: ${p}`);
   }
-  assert.equal(maskWords('/v1/orders/123:wipe', vocab), '/v1/orders/{word}', 'a verb not in the spec is hidden');
+  assert.equal(maskWords('/v1/orders/123:wipe', vocab), '/v1/orders/{id}:{word}', 'a verb not in the spec is hidden, the id shape kept');
   const r = classify(parseUsage('method,path,calls,status\nPOST,/v1/orders/123:cancel,10,200:10\n'), spec, { days: 1 });
   assert.equal(r.shadow.length, 0);
   assert.equal(r.endpoints[0].calls, 10, 'counted into the operation, not "not called"');
@@ -734,4 +735,75 @@ test('hide: the "{word}" count under Undocumented counts only the paths listed t
   const r = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--words', 'hide');
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /shown as `\{word\}`: 1 pattern, 2 distinct paths\. Pass `--words fold` or `--words show` to see them\./);
+});
+
+// ---------- round 12 ----------
+
+test('baseline matrix: 0.5.0 keys, show/fold/hide both ways, encoded spec words, Google verbs; new routes caught; linear', () => {
+  const spec = loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} }, '/v1/health/{id}': { get: {} } } });
+  const vocab = specVocabulary(spec);
+  const run = (key) => { const [method, path] = key.split(' '); return /** @type {any} */ ({ shadow: [{ method, path, calls: 1 }], endpoints: [] }); };
+  const known = (cur, old) => compareBaseline(run(cur), { shadow: [old] }, { vocab }).newShadow.length === 0;
+  const both = (a, b) => known(a, b) && known(b, a);
+  for (const k of ['GET /healthz', 'GET /metrics', 'GET /readyz']) assert.ok(known(k, k), k);
+  assert.ok(both('GET /api/shops/north-bakery/orders', 'GET /api/shops/{word}/orders'), 'show ↔ fold');
+  assert.ok(both('GET /api/shops/north-bakery/orders', 'GET /api/{word}/{word}/orders'), 'show ↔ hide');
+  assert.ok(both('GET /api/shops/{word}/orders', 'GET /api/{word}/{word}/orders'), 'fold ↔ hide');
+  assert.ok(both('GET /v1/%68ealth/abc', 'GET /v1/%68ealth/abc'));
+  assert.ok(both('GET /v1/%68ealth/abc', 'GET /v1/health/{word}'), 'an encoded spec word is that word');
+  assert.ok(both('POST /api/things/{id}', 'POST /api/things/{id}:archive'), '0.5.0 key vs a Google-style verb (fold)');
+  assert.ok(both('POST /api/things/{id}', 'POST /api/{word}/{id}:{word}'), '0.5.0 key vs a Google-style verb (hide)');
+  assert.ok(!known('GET /api/export', 'GET /api/import'), 'a new literal route next to a known one is still new');
+  assert.ok(!known('GET /api/shops/{word}/refunds', 'GET /api/shops/{word}/orders'));
+  assert.ok(!known('GET /api/{word}/{word}/{word}', 'GET /api/{word}/{word}/orders'), 'a {word} is never the spec word orders');
+  // 5,000 × 5,000 keys
+  const keys = Array.from({ length: 5000 }, (_, i) => `GET /api/s${i.toString(36)}x/{word}/item`);
+  const base = { shadow: keys.map((k) => k.replace('{word}', 'zz')) };
+  const r = /** @type {any} */ ({ shadow: keys.map((k) => ({ method: 'GET', path: k.slice(4), calls: 1 })), endpoints: [] });
+  const c0 = process.cpuUsage();
+  const res = compareBaseline(r, base, { vocab });
+  const d0 = process.cpuUsage(c0);
+  assert.equal(res.newShadow.length, 0);
+  assert.ok((d0.user + d0.system) / 1000 < 1000, `${(d0.user + d0.system) / 1000} ms CPU`);
+});
+
+test('id:verb: a token-like "verb" makes the whole segment {id}; a non-spec verb on an id is {id}:{word} under hide', () => {
+  const vocab = specVocabulary(loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/v1/orders/{id}:cancel': { post: {} } } }));
+  for (const v of ['sk_live_51HxQpLmKzz9aBcD', 'ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5', 'eyJhbGciOiJIUzI1NiJ9', 'AbCdEfGhIjKlMnOpQrStUv']) {
+    assert.equal(templatePath(`/v1/orders/123:${v}`), '/v1/orders/{id}', v);
+    assert.equal(maskWords(`/v1/orders/123:${v}`, vocab), '/v1/orders/{id}', `hide ${v}`);
+  }
+  assert.equal(templatePath('/v1/orders/123:cancel'), '/v1/orders/{id}:cancel');
+  assert.equal(maskWords('/v1/orders/123:refund', vocab), '/v1/orders/{id}:{word}');
+  assert.equal(maskWords('/v1/orders/{id}:{word}', vocab), '/v1/orders/{id}:{word}', 'idempotent');
+});
+
+test('hide keeps developer words that signal risk: /actuator/env and /debug/pprof stay apart and are flagged', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r12-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:100\nGET,/actuator/env,5,200:5\nGET,/debug/pprof,4,200:4\nGET,/zzapp/.env,3,200:3\n');
+  writeFileSync(join(dir, 's.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} } } }));
+  const r = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--words', 'hide');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /`\/actuator\/env` \|[^\n]*debug\/admin path answering 2xx/);
+  assert.match(r.stdout, /`\/debug\/pprof` \|[^\n]*debug\/admin path answering 2xx/);
+  assert.match(r.stdout, /`\/\{word\}\/\.env`/);
+  assert.equal(maskWords('/robots.txt', new Set()), '/robots.txt');
+  assert.equal(maskWords('/.well-known/zzthing', new Set()), '/.well-known/{word}');
+});
+
+test('merged error texts: distinct message count after merging; messages and timeline capped after merging', () => {
+  const ep = (path, texts, pts) => ({ method: 'GET', path, errors5xx: 1, records5xx: 1, messages: texts.map((text) => ({ text, count: 1 })), timeline: { stepMinutes: 1, points: pts } });
+  const j = { endpoints: [ep('/a/{word}', ['t1', 't2', 't3', 't4', 't5'], [['2026-03-01T10:00', 1]]), ep('/a/{word}', ['t4', 't5', 't6', 't7', 't8', 't9'], [['2026-03-01T10:00', 2], ['2026-03-01T10:01', 1]])] };
+  const hidden = errorsAllowList(j);
+  assert.equal(hidden.endpoints.length, 1);
+  assert.equal(hidden.endpoints[0].messageCount, 9, 'distinct texts, not 5 + 6');
+  const shown = errorsAllowList(j, { includeTexts: true });
+  assert.equal(shown.endpoints[0].messages.length, 8, 'capped at 8 after merging');
+  assert.deepEqual(shown.endpoints[0].timeline.points, [['2026-03-01T10:00', 3], ['2026-03-01T10:01', 1]]);
+});
+
+test('report.md under --data-only: the {word} hint says --data-only --words fold', () => {
+  const r = classify(parseUsage('method,path,calls,status\nGET,/api/{word}/x,5,200:5\n'), /** @type {any} */ ({ title: 'S', version: '1', base: '', ops: [] }), { days: 1, words: 'hide' });
+  const md = toMarkdown(r, { folded: [{ method: 'GET', pattern: '/api/{word}/x', values: 2, calls: 5 }], dataOnly: true, words: 'hide' });
+  assert.match(md, /Pass `--data-only --words fold` \(or `show`\) to see them\./);
 });

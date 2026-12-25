@@ -5,7 +5,8 @@
 
 import { esRanges, isUnit, knownUnit } from '../duration.mjs';
 
-/** Painless: the same templating as src/template.mjs (simplified: numbers, IDs with digits ≥ 6 chars, '@'). */
+/** Painless: the same templating as src/template.mjs (simplified: numbers, IDs with digits ≥ 6 chars, '@'; a Google-style
+ * `<id>:<verb>` becomes `{id}:verb` when the verb is a plain word (letters first, ≤ 41 characters, not ID-like), else `{id}`). */
 export const NORMALIZE_PAINLESS = `
   def d = doc[params.f];
   if (d.size() == 0) return;
@@ -17,15 +18,29 @@ export const NORMALIZE_PAINLESS = `
   StringBuilder sb = new StringBuilder();
   for (String seg : u.splitOnToken('/')) {
     if (seg.length() == 0) continue;
+    sb.append('/');
+    boolean keep = params.containsKey('keep') && params.keep.contains(seg);
+    int col = seg.indexOf(':');
+    String head = col > 0 ? seg.substring(0, col) : seg;
     boolean digit = false; boolean all = true; boolean at = false;
-    for (int i = 0; i < seg.length(); i++) {
-      char c = seg.charAt(i);
+    for (int i = 0; i < head.length(); i++) {
+      char c = head.charAt(i);
       if (Character.isDigit(c)) digit = true; else all = false;
       if (c == (char) 64) at = true;
     }
-    sb.append('/');
-    boolean keep = params.containsKey('keep') && params.keep.contains(seg);
-    sb.append(!keep && (all || at || (digit && seg.length() >= 6)) ? '{id}' : seg);
+    boolean idHead = all || at || (digit && head.length() >= 6);
+    if (keep || !idHead) { sb.append(seg); continue; }
+    if (col <= 0) { sb.append('{id}'); continue; }
+    String verb = seg.substring(col + 1);
+    boolean ok = verb.length() >= 1 && verb.length() <= 41 && Character.isLetter(verb.charAt(0));
+    boolean vdigit = false; boolean vat = false;
+    for (int i = 0; ok && i < verb.length(); i++) {
+      char c = verb.charAt(i);
+      if (!(Character.isLetterOrDigit(c) || c == (char) 95 || c == (char) 45)) ok = false;
+      if (Character.isDigit(c)) vdigit = true;
+    }
+    if (ok && vdigit && verb.length() >= 6) ok = false;
+    sb.append(ok ? '{id}:' + verb : '{id}');
   }
   String r = sb.length() == 0 ? '/' : sb.toString();
   emit(r.length() > 200 ? r.substring(0, 200) : r);

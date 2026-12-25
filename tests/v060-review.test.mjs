@@ -291,7 +291,7 @@ test('cli report --json --data-only without a spec hides words by default; human
   assert.match(b.stderr, /20\+ different words: pass --words hide before sharing/);
 });
 
-test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths stay fast (CLI and MCP, also hourly)', async () => {
+test('without a spec at most 5,000 endpoints (5xx first) (CLI and MCP, also hourly; speed: see the CPU-time test)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ade-rev-'));
   // two word positions per path, each word once: nothing folds
   const w = (i) => (i * 2654435761 >>> 0).toString(36).replace(/[0-9]/g, (c) => 'abcdefghij'[c]);
@@ -304,10 +304,8 @@ test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths 
     h += `GET,/api/x${w(i + d * 977)}/y${w(i + d * 977)},3,401:3,${day},${day}T${String(i % 24).padStart(2, '0')}\n`;
   }
   writeFileSync(join(dir, 'h.csv'), h);
-  let t = Date.now();
   const a = await run(['report', '--usage', 'u.csv', '--days', '7', '--out', 'rep'], { cwd: dir });
   assert.equal(a.status, 0, a.stderr);
-  assert.ok(Date.now() - t < 3000, `CLI took ${Date.now() - t} ms`);
   assert.match(a.stderr, /5,000 endpoints from the usage table \(15,000 endpoints \(45,000 requests\) left out/);
   const j = JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8'));
   assert.equal(j.api.omittedEndpoints, 15000);
@@ -319,13 +317,9 @@ test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths 
   assert.match(md, /- 60,000 requests in 20,000 method\+path pairs \(5,000 endpoints; 15,000 endpoints, 45,000 requests left out\)/);
   assert.match(md, /15,000 endpoints \(45,000 requests\) left out/);
   assert.match(a.stderr, /5,000 endpoints \(traffic only, no spec\), 15,000 endpoints \(45,000 requests\) left out: server errors 0 \(\+1 below threshold\)/, 'terminal summary');
-  t = Date.now();
   const hr = await run(['report', '--usage', 'h.csv', '--out', 'rep-h'], { cwd: dir });
   assert.equal(hr.status, 0, hr.stderr);
-  assert.ok(Date.now() - t < 3000, `CLI hourly took ${Date.now() - t} ms`);
-  t = Date.now();
   const res = await mcp(dir, [{ name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, words: 'fold' } }, { name: 'analyze_usage', arguments: { usage: 'h.csv', words: 'fold' } }]);
-  assert.ok(Date.now() - t < 3000 * 2, `MCP took ${Date.now() - t} ms`);
   assert.equal(res[1].structuredContent.data.omittedEndpoints, 15000);
   assert.equal(res[1].structuredContent.data.omittedRequests, 45000);
   assert.equal(res[1].structuredContent.data.totals.requests, 60000);
@@ -441,4 +435,24 @@ test('--data-only hides words in error-text paths too (with and without a spec)'
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!r.stdout.includes('north-bakery'), extra.join(' ') || 'no spec');
   }
+});
+
+test('speed without a spec: 20,000 distinct paths in < 3 s CPU, and close to linear (in process, CPU time, best of 2)', async () => {
+  const { computeWindows } = await import('../src/windows.mjs');
+  const { computeChanges } = await import('../src/changes.mjs');
+  const { foldWords } = await import('../src/words.mjs');
+  const w = (i) => (i * 2654435761 >>> 0).toString(36).replace(/[0-9]/g, (c) => 'abcdefghij'[c]);
+  const table = (n) => { let h = 'method,path,calls,status,day,hour\n'; for (let i = 0; i < n; i++) { const day = `2026-03-${String(1 + (i % 14)).padStart(2, '0')}`; h += `GET,/api/x${w(i)}/y${w(i)},3,${i % 97 ? '401:3' : '500:3'},${day},${day}T${String(i % 24).padStart(2, '0')}\n`; } return h; };
+  const pipeline = (csv) => {
+    const daily = foldWords(parseUsage(csv, { daily: true }), { ops: [], base: '' }, { mode: 'hide' }).rows;
+    const hourly = foldWords(parseUsage(csv, { hourly: true }), { ops: [], base: '' }, { mode: 'hide' }).rows;
+    const spec = specFromTraffic(daily);
+    const win = computeWindows(daily, spec, { includeToday: true, words: 'hide' });
+    computeChanges(hourly, spec);
+    toMarkdown(win.windows.all, { spikes: win.spikes });
+  };
+  const cpu = (fn) => { let best = Infinity; for (let k = 0; k < 2; k++) { const c = process.cpuUsage(); fn(); const d = process.cpuUsage(c); best = Math.min(best, (d.user + d.system) / 1000); } return best; };
+  const t5 = cpu(() => pipeline(table(5000))), t20 = cpu(() => pipeline(table(20000)));
+  assert.ok(t20 < 3000, `20,000 paths: ${t20.toFixed(0)} ms CPU`);
+  assert.ok(t20 < 8 * Math.max(t5, 20), `20,000: ${t20.toFixed(0)} ms vs 5,000: ${t5.toFixed(0)} ms (not linear)`);
 });

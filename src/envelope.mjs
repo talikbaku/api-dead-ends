@@ -77,6 +77,7 @@ export function envelope(tool, data, opt = {}) {
   };
 }
 
+const int0 = (/** @type {unknown} */ x) => (Number.isInteger(x) && /** @type {number} */ (x) >= 0 ? /** @type {number} */ (x) : undefined);
 const num = (/** @type {unknown} */ x) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
 const pick = (/** @type {Record<string, unknown>} */ o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined));
 
@@ -181,12 +182,22 @@ export function errorsAllowList(j, o = {}) {
         method: typeof e.method === 'string' && /^[A-Z]{1,10}$/.test(e.method) ? e.method : 'OTHER',
         path: typeof e.path === 'string' ? e.path.slice(0, 512) : undefined, op: typeof e.op === 'string' ? e.op.slice(0, 512) : undefined,
         errors5xx: num(e.errors5xx), records5xx: num(e.records5xx), traces: num(e.traces),
-        ...(o.includeTexts ? { messages: msgs.map((/** @type {any} */ m) => pick({ text: str(m.text, 300), count: num(m.count), firstSeen: str(m.firstSeen, 40), trace: str(m.trace, 80) })) } : { messageCount: msgs.length || num(e.messageCount) || 0 }),
+        // texts are kept for merging; without includeTexts only their number leaves (below)
+        messages: msgs.map((/** @type {any} */ m) => pick({ text: str(m.text, 300), count: num(m.count), firstSeen: str(m.firstSeen, 40), trace: str(m.trace, 80) })),
+        messageCount: msgs.length ? undefined : int0(e.messageCount),
         timeline: tl ? { stepMinutes: num(tl.stepMinutes) ?? 1, points: tl.points.filter((/** @type {any} */ p) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'number').slice(0, 5000).map((/** @type {any} */ p) => [stripUnsafe(p[0], 40), p[1]]) } : undefined,
       });
     }),
   });
-  if (Array.isArray(out.endpoints)) out.endpoints = mergeEndpoints(out.endpoints);
+  if (Array.isArray(out.endpoints)) {
+    // merge raw sections first, then cap again and drop texts when they are not wanted (messageCount = distinct texts)
+    out.endpoints = mergeEndpoints(out.endpoints).map((/** @type {any} */ e) => {
+      const msgs = e.messages || [];
+      const { messages, messageCount, ...rest } = e; // eslint-disable-line no-unused-vars
+      const tl = e.timeline ? { ...e.timeline, points: e.timeline.points.slice(0, 5000) } : undefined;
+      return pick({ ...rest, ...(tl ? { timeline: tl } : {}), ...(o.includeTexts ? { messages: msgs.slice(0, 8) } : { messageCount: msgs.length || messageCount || 0 }) });
+    });
+  }
   // the note comes from validated fields only; texts left out → no "read before sharing"
   out.note = errorsNote(out, { includeTexts: !!o.includeTexts && !out.textsLeftOut });
   return out;

@@ -2766,20 +2766,6 @@
         "errors5xx": 65,
         "records5xx": 65,
         "traces": 65,
-        "messages": [
-          {
-            "text": "payment provider: no response within {n} ms, giving up",
-            "count": 52,
-            "firstSeen": "2026-11-24T14:06:12.000Z",
-            "trace": "{example-trace-1}"
-          },
-          {
-            "text": "charge {token} failed: upstream connect error or disconnect/reset before headers",
-            "count": 13,
-            "firstSeen": "2026-11-24T14:31:02.000Z",
-            "trace": "{example-trace-2}"
-          }
-        ],
         "timeline": {
           "stepMinutes": 1,
           "points": [
@@ -2804,7 +2790,21 @@
               1
             ]
           ]
-        }
+        },
+        "messages": [
+          {
+            "text": "payment provider: no response within {n} ms, giving up",
+            "count": 52,
+            "firstSeen": "2026-11-24T14:06:12.000Z",
+            "trace": "{example-trace-1}"
+          },
+          {
+            "text": "charge {token} failed: upstream connect error or disconnect/reset before headers",
+            "count": 13,
+            "firstSeen": "2026-11-24T14:31:02.000Z",
+            "trace": "{example-trace-2}"
+          }
+        ]
       },
       {
         "method": "GET",
@@ -2813,14 +2813,6 @@
         "errors5xx": 23,
         "records5xx": 23,
         "traces": 23,
-        "messages": [
-          {
-            "text": "search index replica {n} not ready, retry later",
-            "count": 23,
-            "firstSeen": "2026-11-24T00:41:09.000Z",
-            "trace": "{example-trace-3}"
-          }
-        ],
         "timeline": {
           "stepMinutes": 1,
           "points": [
@@ -2853,7 +2845,15 @@
               3
             ]
           ]
-        }
+        },
+        "messages": [
+          {
+            "text": "search index replica {n} not ready, retry later",
+            "count": 23,
+            "firstSeen": "2026-11-24T00:41:09.000Z",
+            "trace": "{example-trace-3}"
+          }
+        ]
       }
     ],
     "note": "5xx here = 5xx records that pass --access-filter (one per request). Error records in the same traces as the 5xx responses, last 24 h (up to 300 traces per endpoint); log.level = error, any service. A trace id that unrelated requests share (a resent request id) is skipped, so one request's error never lands on another. Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: 59 trace ids. These counts cover the last 24 h, so they can differ from the Server errors table, which covers the report window. Digits, UUIDs, e-mails and secret-looking values are masked. Masking is a safety net: read errors.json before you share a report with these texts."

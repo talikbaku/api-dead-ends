@@ -44,7 +44,7 @@ export function toJson(r, extra = {}) {
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
- * @param {{ top?: number, spikes?: any[], duplicates?: any, probe?: any, changes?: any, tz?: string, errors?: any, e2e?: any, excludedToday?: string|null, folded?: any[], words?: string, surface?: 'cli'|'mcp' }} [opt]
+ * @param {{ top?: number, spikes?: any[], duplicates?: any, probe?: any, changes?: any, tz?: string, errors?: any, e2e?: any, excludedToday?: string|null, folded?: any[], words?: string, surface?: 'cli'|'mcp', dataOnly?: boolean }} [opt]
  */
 export function toMarkdown(r, opt = {}) {
   const TOP = opt.top ?? 60;
@@ -176,11 +176,11 @@ export function toMarkdown(r, opt = {}) {
   const why = (/** @type {any} */ s) => (s.kind === 'method_not_in_spec' ? 'path exists, method does not' : 'path not in spec');
   const flag = (/** @type {any} */ s) => (s.risky ? '⚠ debug/admin path answering 2xx — check auth' : '');
   // only the patterns listed below (folded rows that ended up as noise, e.g. 404-only, are not shown there)
-  const shownKeys = new Set(r.shadow.map((x) => `${x.method} ${x.path}`));
+  const shownKeys = new Set(r.shadow.slice(0, TOP).map((x) => `${x.method} ${x.path}`));
   const fw = (opt.folded || []).filter((/** @type {any} */ x) => shownKeys.has(`${x.method} ${x.pattern}`));
   if (!noSpec) sec('Undocumented: called, not in the spec', ['Method', 'Path', 'Calls', 'Why', 'Risk', 'Statuses'],
     r.shadow.slice(0, TOP).map((s) => [s.method, code(s.path), n(s.calls), why(s), flag(s), st(s.status, 3)]),
-    fw.length ? `Words in undocumented paths (often customer slugs or names) are shown as \`{word}\`: ${pl(fw.length, 'pattern')}, ${pl(fw.reduce((a, x) => a + (Number(x.values) || 0), 0), 'distinct path')}. ${words === 'hide' ? 'Pass \`--words fold\` or \`--words show\` to see them.' : 'Pass \`--words show\` to see them.'}` : '');
+    fw.length ? `Words in undocumented paths (often customer slugs or names) are shown as \`{word}\`: ${pl(fw.length, 'pattern')}, ${pl(fw.reduce((a, x) => a + (Number(x.values) || 0), 0), 'distinct path')}. ${words === 'hide' ? (opt.dataOnly ? 'Pass \`--data-only --words fold\` (or \`show\`) to see them.' : 'Pass \`--words fold\` or \`--words show\` to see them.') : 'Pass \`--words show\` to see them.'}` : '');
   if (r.ambiguous.length && !noSpec) sec('Possibly separate routes (hint)', ['Method', 'Path seen', 'Counted as', 'Calls', 'Values'],
     r.ambiguous.map((a) => [a.method, code(a.path), code(a.matched), n(a.calls), /** @type {any} */ (a).values > 1 ? n(/** @type {any} */ (a).values) : '']),
     'A word landed on a spec parameter and was counted into that operation. If your app has its own route for it (e.g. `/orders/export`), that route is undocumented; if the parameter is a slug (`/categories/books`), ignore this.');

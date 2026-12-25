@@ -749,7 +749,7 @@ try {
       const e2e = v.e2e ? e2eCoverage(classify(rows, rspec, { ...cOpt, days: win ? win.windows.all.window.days : nums.days }),
         { ignore: v['e2e-ignore'] ? String(v['e2e-ignore']).split(',').map((x) => Number(x.trim())).filter(Boolean) : E2E_IGNORE }) : null;
       const excludedToday = win?.excludedDay || null;
-      const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz, e2e, excludedToday, folded: fd.folded, words: wordMode, surface: /** @type {'cli'} */ ('cli'),
+      const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz, e2e, excludedToday, folded: fd.folded, words: wordMode, surface: /** @type {'cli'} */ ('cli'), dataOnly: !!v['data-only'],
         // --data-only without --include-error-texts: no error texts in ANY output of the run (counts and timelines only)
         // every output (report.md/json/html, --json, the agent JSON) gets errors.json through the allow-list
         // service names: only without --data-only and words hide (then a count)
