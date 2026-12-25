@@ -80,35 +80,81 @@ export function envelope(tool, data, opt = {}) {
 const num = (/** @type {unknown} */ x) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
 const pick = (/** @type {Record<string, unknown>} */ o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined));
 
-/** The note shown with error texts (the file's own note is not passed on). */
-export const ERRORS_NOTE = 'Error records in the same traces as the 5xx responses (from fetch … --errors; trace ids shared by several requests skipped). Digits, UUIDs, e-mails and secret-looking values masked — masking is a safety net: read errors.json before sharing.';
+const NAME = /^[\w.@-]{1,64}$/;
+
+/**
+ * How the error texts were read, validated: only known values and plain names (no free text).
+ * @param {any} b @param {boolean} hideServices names → a count (--data-only, words hide)
+ */
+function basisOf(b, hideServices) {
+  if (!b || typeof b !== 'object') return undefined;
+  const services = Array.isArray(b.services) ? b.services.filter((/** @type {unknown} */ x) => typeof x === 'string' && NAME.test(x)).slice(0, 10) : [];
+  const count = num(b.serviceCount);
+  const out = pick({
+    distinct5xx: typeof b.distinct5xx === 'boolean' ? b.distinct5xx : undefined,
+    level: ['error', 'warn', 'any', 'pattern'].includes(b.level) ? b.level : undefined,
+    levelField: typeof b.levelField === 'string' && NAME.test(b.levelField) ? b.levelField : undefined,
+    ...(hideServices ? { serviceCount: services.length || (count && count <= 10 ? count : undefined) } : { services: services.length ? services : undefined, serviceCount: !services.length && count && count <= 10 ? count : undefined }),
+    tracesPerEndpoint: num(b.tracesPerEndpoint) && b.tracesPerEndpoint <= 10000 ? b.tracesPerEndpoint : undefined,
+    hours: num(b.hours) && b.hours > 0 && b.hours <= 24 * 366 ? b.hours : undefined,
+  });
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * The note shown with error texts, built only from validated data (the file's own note is never passed on).
+ * @param {any} x allow-listed errors object @param {{ includeTexts?: boolean }} o
+ */
+export function errorsNote(x, o = {}) {
+  const b = x.basis || {};
+  const hours = b.hours ?? (typeof x.since === 'string' && /^last (\d+) h$/.exec(x.since)?.[1]);
+  const lvl = b.level === 'error' || b.level === 'warn' ? `${b.levelField || 'level'} = ${b.level}${b.level === 'warn' ? ' or worse' : ''}`
+    : b.level === 'pattern' ? 'messages that look like errors (no level field)' : b.level === 'any' ? 'any level' : '';
+  const svc = b.services?.length ? `services ${b.services.join(', ')}` : b.serviceCount ? `${b.serviceCount} service${b.serviceCount === 1 ? '' : 's'}` : b.level ? 'any service' : '';
+  const distinct = b.distinct5xx ?? (Array.isArray(x.endpoints) && x.endpoints.some((/** @type {any} */ e) => e.records5xx != null && e.errors5xx < e.records5xx));
+  return [
+    `Error records in the same traces as the 5xx responses${hours ? `, last ${hours} h` : ''}${b.tracesPerEndpoint ? ` (up to ${b.tracesPerEndpoint} traces per endpoint)` : ''}${lvl || svc ? `; ${[lvl, svc].filter(Boolean).join(', ')}` : ''}.`,
+    'A trace id that unrelated requests share (a resent request id) is skipped, so one request\'s error never lands on another.',
+    x.twinTraces ? `Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: ${Number(x.twinTraces).toLocaleString('en-US')} trace ids.` : '',
+    distinct ? '5xx here = distinct trace ids (each failed request had two records).' : '5xx here = 5xx records.',
+    `These counts cover ${hours ? `the last ${hours} h` : 'the export window of the error texts'}, so they can differ from the Server errors table, which covers the report window.`,
+    'Digits, UUIDs, e-mails and secret-looking values are masked.',
+    o.includeTexts ? 'Masking is a safety net: read errors.json before you share a report with these texts.' : '',
+  ].filter(Boolean).join(' ');
+}
 
 /**
  * errors.json rebuilt from the fields the tool writes (allow-list): a hand-written file with other keys cannot pass
- * free text on. Error texts (`messages`) only with `includeTexts`; otherwise `messageCount`.
- * @param {any} j @param {{ includeTexts?: boolean }} [o] @returns {any}
+ * free text on. Error texts (`messages`) only with `includeTexts`; otherwise `messageCount`. hideServices: service
+ * names become a count (--data-only, words hide).
+ * @param {any} j @param {{ includeTexts?: boolean, hideServices?: boolean }} [o] @returns {any}
  */
 export function errorsAllowList(j, o = {}) {
   if (!j || typeof j !== 'object' || !Array.isArray(j.endpoints)) return null;
   const str = (/** @type {unknown} */ x, /** @type {number} */ n) => (typeof x === 'string' ? stripUnsafe(x, n) : undefined);
   const dr = j.doubleRecords && typeof j.doubleRecords === 'object' ? j.doubleRecords : null;
-  return pick({
+  const out = pick({
     // `since` only in the tool's own form ("last 24 h") or as an ISO date; the note is the tool's fixed text, never
     // free text from the file
     since: typeof j.since === 'string' && (/^last \d{1,5} h$/.test(j.since) || /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/.test(j.since)) ? j.since : undefined,
-    note: ERRORS_NOTE, twinTraces: num(j.twinTraces), textsLeftOut: j.textsLeftOut === true ? true : undefined,
+    twinTraces: num(j.twinTraces), textsLeftOut: j.textsLeftOut === true ? true : undefined,
+    basis: basisOf(j.basis, !!o.hideServices),
     doubleRecords: dr ? pick({ records5xx: num(dr.records5xx), traces: num(dr.traces), ratio: num(dr.ratio), doubled: dr.doubled === true, accessFilter: dr.accessFilter === true ? true : undefined }) : undefined,
     endpoints: j.endpoints.filter((/** @type {any} */ e) => e && typeof e === 'object').map((/** @type {any} */ e) => {
       const msgs = Array.isArray(e.messages) ? e.messages.filter((/** @type {any} */ m) => m && typeof m === 'object') : [];
       const tl = e.timeline && typeof e.timeline === 'object' && Array.isArray(e.timeline.points) ? e.timeline : null;
       return pick({
-        method: typeof e.method === 'string' ? e.method : undefined, path: typeof e.path === 'string' ? e.path : undefined, op: typeof e.op === 'string' ? e.op : undefined,
+        method: typeof e.method === 'string' && /^[A-Z]{1,10}$/.test(e.method) ? e.method : 'OTHER',
+        path: typeof e.path === 'string' ? e.path.slice(0, 512) : undefined, op: typeof e.op === 'string' ? e.op.slice(0, 512) : undefined,
         errors5xx: num(e.errors5xx), records5xx: num(e.records5xx), traces: num(e.traces),
         ...(o.includeTexts ? { messages: msgs.map((/** @type {any} */ m) => pick({ text: str(m.text, 300), count: num(m.count), firstSeen: str(m.firstSeen, 40), trace: str(m.trace, 80) })) } : { messageCount: msgs.length || num(e.messageCount) || 0 }),
         timeline: tl ? { stepMinutes: num(tl.stepMinutes) ?? 1, points: tl.points.filter((/** @type {any} */ p) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'number').slice(0, 5000).map((/** @type {any} */ p) => [stripUnsafe(p[0], 40), p[1]]) } : undefined,
       });
     }),
   });
+  // the note comes from validated fields only; texts left out → no "read before sharing"
+  out.note = errorsNote(out, { includeTexts: !!o.includeTexts && !out.textsLeftOut });
+  return out;
 }
 
 /** Totals for agent output: without a spec the spec-only counts (undocumented, deprecated) say nothing and are left out. @param {any} r */
@@ -158,7 +204,7 @@ export function dataOnlyReport(r, extra = {}, opt = {}) {
     spikes: extra.spikes || [],
     ...(extra.e2e ? { e2e: extra.e2e } : {}),
     ...(extra.changes ? { changes: extra.changes } : {}),
-    ...(extra.errors ? { errors: errorsAllowList(extra.errors, { includeTexts: opt.includeErrorTexts }) } : {}),
+    ...(extra.errors ? { errors: errorsAllowList(extra.errors, { includeTexts: opt.includeErrorTexts, hideServices: true }) } : {}),
     ...(extra.folded?.length ? { folded: extra.folded } : {}),
     ...(extra.toolVersion ? { tool: { name: 'api-dead-ends', version: extra.toolVersion } } : {}),
   };

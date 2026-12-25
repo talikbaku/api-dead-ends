@@ -752,8 +752,9 @@ try {
       const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz, e2e, excludedToday, folded: fd.folded, words: wordMode, surface: /** @type {'cli'} */ ('cli'),
         // --data-only without --include-error-texts: no error texts in ANY output of the run (counts and timelines only)
         // every output (report.md/json/html, --json, the agent JSON) gets errors.json through the allow-list
-        errors: errorsText == null ? null : v['data-only'] && !v['include-error-texts'] ? { ...errorsAllowList(errorsFile(JSON.parse(errorsText), wordMode, rspec), { includeTexts: false }), textsLeftOut: true }
-          : errorsAllowList(errorsFile(JSON.parse(errorsText), wordMode, rspec), { includeTexts: true }), probe, duplicates };
+        // service names: only without --data-only and words hide (then a count)
+        errors: errorsText == null ? null : errorsAllowList({ ...errorsFile(JSON.parse(errorsText), wordMode, rspec), ...(v['data-only'] && !v['include-error-texts'] ? { textsLeftOut: true } : {}) },
+          { includeTexts: !(v['data-only'] && !v['include-error-texts']), hideServices: !!v['data-only'] || wordMode === 'hide' }), probe, duplicates };
       return { r, extra, win, spec: rspec };
     };
     if (v.tz) { try { new Intl.DateTimeFormat('en-US', { timeZone: String(v.tz) }); } catch { console.error(`Note: unknown time zone --tz ${v.tz}; hours are shown in UTC only.`); } }
@@ -785,7 +786,8 @@ try {
     }
     if (v['write-baseline']) await emit(v['write-baseline'], JSON.stringify(makeBaseline(r), null, 2) + '\n');
     if (v.baseline) {
-      const cmp = compareBaseline(r, JSON.parse(await readFile(v.baseline, 'utf8')), { failOn });
+      // a {word} in this run never stands for a spec word: the vocabulary keeps such keys apart
+      const cmp = compareBaseline(r, JSON.parse(await readFile(v.baseline, 'utf8')), { failOn, vocab: specVocabulary(spec) });
       for (const s of cmp.newShadow) console.error(`NEW SHADOW: ${s.method} ${s.path} (${s.calls} calls)`);
       for (const e of cmp.depGrowth) console.error(`DEPRECATED GROWTH: ${e.method} ${e.path} (${e.calls} calls)`);
       if (cmp.fail) process.exitCode = 1;

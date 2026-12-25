@@ -33,7 +33,7 @@ Hours are the finest step of an hourly table: a burst of a few seconds shows as 
 
 ## Error texts
 
-Error records in the same traces as the 5xx responses (from fetch … --errors; trace ids shared by several requests skipped). Digits, UUIDs, e-mails and secret-looking values masked — masking is a safety net: read errors.json before sharing.
+Error records in the same traces as the 5xx responses, last 24 h (up to 300 traces per endpoint); log.level = error, any service. A trace id that unrelated requests share (a resent request id) is skipped, so one request's error never lands on another. Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: 59 trace ids. 5xx here = 5
 
 ### POST `/payments` (logged as `/api/v1/payments`) — 65 × 5xx
 

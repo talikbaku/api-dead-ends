@@ -185,6 +185,8 @@ export function classify(rows, spec, opt = {}) {
   // Undocumented endpoints answer 5xx too: they belong in the 5xx lists, marked `undocumented`.
   for (const x of shadow) {
     /** @type {any} */ (x).errors5xx = sumStatus(x.status, (c) => c >= 500);
+    // a debug/admin path answering 2xx (one rule for every report)
+    if (RISKY.test(x.path) && sumStatus(x.status, (c) => c >= 200 && c < 300)) /** @type {any} */ (x).risky = true;
     if (x.dur5xx) /** @type {any} */ (x).took5xx = summarizeDur(x.dur5xx);
   }
   /** @type {any[]} */

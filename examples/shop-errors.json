@@ -7,6 +7,13 @@
     "level": "log.level"
   },
   "twinTraces": 59,
+  "basis": {
+    "distinct5xx": false,
+    "level": "error",
+    "levelField": "log.level",
+    "tracesPerEndpoint": 300,
+    "hours": 24
+  },
   "endpoints": [
     {
       "method": "POST",

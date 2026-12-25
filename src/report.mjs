@@ -174,7 +174,7 @@ export function toMarkdown(r, opt = {}) {
   if (r.clientErrors.length) sec('Client errors (4xx ≥ 10%, without 401/404)', ['Method', 'Path', 'Calls', '4xx', 'Share', 'Statuses'],
     r.clientErrors.map((e) => [e.method, code(e.path), n(e.calls), n(e.errors4xx), pct(e.errors4xx, e.calls), st(e.status)]));
   const why = (/** @type {any} */ s) => (s.kind === 'method_not_in_spec' ? 'path exists, method does not' : 'path not in spec');
-  const flag = (/** @type {any} */ s) => (RISKY.test(s.path) && [...s.status.keys()].some((c) => c[0] === '2') ? '⚠ debug/admin path answering 2xx — check auth' : '');
+  const flag = (/** @type {any} */ s) => (s.risky ? '⚠ debug/admin path answering 2xx — check auth' : '');
   const fw = opt.folded || [];
   if (!noSpec) sec('Undocumented: called, not in the spec', ['Method', 'Path', 'Calls', 'Why', 'Risk', 'Statuses'],
     r.shadow.slice(0, TOP).map((s) => [s.method, code(s.path), n(s.calls), why(s), flag(s), st(s.status, 3)]),

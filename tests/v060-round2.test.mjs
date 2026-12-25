@@ -467,3 +467,69 @@ test('errors.json reaches report.json and --json through the allow-list too; the
   writeFileSync(join(dir, 's.json'), s);
   assert.match(cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--spec', 's.json').stdout, /`\/wp-admin\/options\.php` \|[^\n]*debug\/admin path answering 2xx/);
 });
+
+// ---------- round 6 ----------
+
+import { errorsAllowList, errorsNote } from '../src/envelope.mjs';
+
+test('baseline: a {word} never stands for a spec word (hide/hide catches a new route; show/fold vs hide still match)', () => {
+  const vocab = new Set(['api', 'orders', 'refunds']);
+  const run = (path) => /** @type {any} */ ({ shadow: [{ method: 'GET', path, calls: 1 }], endpoints: [] });
+  const base = { shadow: ['GET /api/{word}/{word}/orders'] };
+  assert.equal(compareBaseline(run('/api/{word}/{word}/{word}'), base, { vocab }).newShadow.length, 1, '{word} is not "orders"');
+  assert.equal(compareBaseline(run('/api/{word}/{word}/orders'), base, { vocab }).newShadow.length, 0);
+  assert.equal(compareBaseline(run('/api/shops/north-bakery/orders'), base, { vocab }).newShadow.length, 0, 'show run vs hide baseline');
+  assert.equal(compareBaseline(run('/api/{word}/{word}/orders'), { shadow: ['GET /api/shops/north-bakery/orders'] }, { vocab }).newShadow.length, 0, 'hide run vs show baseline');
+  assert.equal(compareBaseline(run('/api/{word}/orders'), { shadow: ['GET /api/refunds/orders'] }, { vocab }).newShadow.length, 1, 'a spec word in the baseline is not a {word}');
+});
+
+test('error-text note: built from validated data (window, traces, level, services, twins, 5xx basis, why counts differ); no free text', () => {
+  const j = { since: 'last 24 h', note: 'free note text', twinTraces: 59,
+    basis: { distinct5xx: true, level: 'error', levelField: 'log.level', services: ['payments-api', 'bad name; rm'], tracesPerEndpoint: 300, hours: 24 },
+    endpoints: [{ method: 'get', path: '/x'.repeat(400), errors5xx: 5, records5xx: 10, messages: [{ text: 't', count: 5 }] }] };
+  const a = errorsAllowList(j, { includeTexts: true });
+  assert.doesNotMatch(a.note, /free note/);
+  assert.match(a.note, /last 24 h \(up to 300 traces per endpoint\); log\.level = error, services payments-api\./);
+  assert.match(a.note, /logged twice.*59 trace ids/);
+  assert.match(a.note, /5xx here = distinct trace ids/);
+  assert.match(a.note, /can differ from the Server errors table/);
+  assert.match(a.note, /read errors\.json before you share/);
+  assert.doesNotMatch(a.note, /bad name/);
+  assert.doesNotMatch(a.note, /…|from fetch/);
+  assert.equal(a.endpoints[0].method, 'OTHER');
+  assert.equal(a.endpoints[0].path.length, 512);
+  const h = errorsAllowList(j, { includeTexts: false, hideServices: true });
+  assert.match(h.note, /log\.level = error, 1 service\./);
+  assert.doesNotMatch(JSON.stringify(h), /payments-api/);
+  assert.doesNotMatch(h.note, /read errors\.json/);
+  // an old file without basis: what can be derived
+  const old = errorsAllowList({ since: 'last 6 h', endpoints: [{ method: 'GET', path: '/a', errors5xx: 3, records5xx: 6 }] });
+  assert.match(old.note, /last 6 h\. .*5xx here = distinct trace ids/);
+  assert.equal(errorsNote({ endpoints: [] }).includes('5xx here = 5xx records'), true);
+  assert.equal(errorsAllowList({ endpoints: [], basis: { level: 'evil', hours: 'x', services: 'a' } }).basis, undefined);
+});
+
+test('error-text note in the CLI: service names only without --data-only and words hide', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r6-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:50|500:50\n');
+  writeFileSync(join(dir, 'e.json'), JSON.stringify({ since: 'last 24 h', basis: { distinct5xx: false, level: 'error', levelField: 'log.level', services: ['payments-api', 'orders-api'], tracesPerEndpoint: 300, hours: 24 },
+    endpoints: [{ method: 'GET', path: '/api/orders', errors5xx: 50, records5xx: 50, messages: [{ text: 'x', count: 50 }] }] }));
+  const a = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--errors', 'e.json');
+  assert.match(a.stdout, /services payments-api, orders-api/);
+  for (const args of [['--words', 'hide'], ['--data-only', '--out', 'rep']]) {
+    const r = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--errors', 'e.json', ...args);
+    assert.equal(r.status, 0, r.stderr);
+    const all = [r.stdout, ...(args.includes('--out') ? ['report.md', 'report.json', 'report.html', 'report.agent.json'].map((f) => readFileSync(join(dir, 'rep', f), 'utf8')) : [])].join('\n');
+    assert.doesNotMatch(all, /payments-api|orders-api/, args.join(' '));
+    assert.match(all, /2 services/, args.join(' '));
+  }
+});
+
+test('risky flag comes from classify (one rule): report.html uses the row flag, not its own regex', () => {
+  const spec = { title: 'S', version: '1', base: '', ops: [] };
+  const r = classify(parseUsage('method,path,calls,status\nGET,/wp-admin/x.php,5,200:5\nGET,/api/admin/x,5,404:5\n'), /** @type {any} */ (spec), { days: 1 });
+  assert.deepEqual(r.shadow.filter((x) => /** @type {any} */ (x).risky).map((x) => x.path), ['/wp-admin/x.php']);
+  const html = toHtml(r, {});
+  assert.ok(html.includes('"rk":1') && html.includes("e.rk ? el('span', { class: 'badge b-bad' }, S.risky)"));
+  assert.ok(!html.includes('heapdump|pprof'), 'no regex copy in the page');
+});
