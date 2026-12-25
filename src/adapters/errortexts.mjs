@@ -211,7 +211,8 @@ export async function checkDoubleRecords(search, o) {
  * @param {(body: any) => Promise<any>} search
  * @param {{ service?: string, serviceField?: string, methodField: string, pathField: string, statusField: string, timeField: string,
  *   traceField: string, errorField: string, hours?: number, top?: number, excludeFilter?: string, accessFilter?: string, keep?: string[], rawPath?: boolean,
- *   errorService?: string, errorLevel?: string, levelField?: string|null, log?: (s: string) => void }} o
+ *   errorService?: string, errorLevel?: string, levelField?: string|null, doubled?: boolean, log?: (s: string) => void }} o
+ *   doubled: the double-record check fired (5xx records outnumber trace ids about 2:1)
  */
 export async function collectErrors(search, o) {
   const log = o.log || (() => {});
@@ -247,7 +248,7 @@ export async function collectErrors(search, o) {
     } } },
   });
   const endpoints = [];
-  let reused = 0, twins = 0;
+  let reused = 0, twins = 0, distinctUsed = false;
   for (const b of top.aggregations.ep.buckets) {
     let traces = b.t.buckets.map((/** @type {any} */ x) => String(x.key)).filter(goodTraceId);
     /** @type {Set<string>} */
@@ -266,7 +267,7 @@ export async function collectErrors(search, o) {
       });
       const many = new Set();
       for (const x of dup?.aggregations?.d?.buckets || []) {
-        const kind = traceKind({ n: Number(x.doc_count), kept: access || exclude ? (x.k?.doc_count ?? null) : null, paths: x.p?.value ?? null, statuses: x.s?.value ?? null, first: x.t0?.value ?? null, last: x.t1?.value ?? null });
+        const kind = traceKind({ n: Number(x.doc_count), kept: access || exclude ? (x.k?.doc_count ?? 2) : null, paths: x.p?.value ?? null, statuses: x.s?.value ?? null, first: x.t0?.value ?? null, last: x.t1?.value ?? null });
         if (kind === 'twin') twinSet.add(String(x.key));
         else if (kind === 'reused') many.add(String(x.key));
       }
@@ -284,7 +285,8 @@ export async function collectErrors(search, o) {
         ? { bool: { filter: [time, { terms: { [o.traceField]: traces } }, ...errFilters], must_not: [{ exists: { field: o.statusField } }] } }
         : { bool: { filter: [time, ...errFilters], should: [
           ...(plain.length ? [{ bool: { filter: [{ terms: { [o.traceField]: plain } }], must_not: [{ exists: { field: o.statusField } }] } }] : []),
-          { bool: { filter: [{ terms: { [o.traceField]: [...twinSet] } }, { exists: { field: o.errorField.replace(/\.keyword$/, '') } }] } },
+          // with --access-filter the access record of a twin is left out: only the other record carries the error
+          { bool: { filter: [{ terms: { [o.traceField]: [...twinSet] } }, { exists: { field: o.errorField.replace(/\.keyword$/, '') } }], ...(access ? { must_not: [access] } : {}) } },
         ], minimum_should_match: 1 } };
       const er = await search({
         size: 0,
@@ -307,9 +309,14 @@ export async function collectErrors(search, o) {
     }
     const m0 = String(b.m.buckets[0]?.key || '').toUpperCase();
     const distinct = b.u && Number.isFinite(b.u.value) ? Number(b.u.value) + (Number(b.nt?.doc_count) || 0) : null;
-    const points = keepPoints((b.tl?.buckets || []).map((/** @type {any} */ x) => [String(x.key_as_string || (Number.isFinite(x.key) ? new Date(x.key).toISOString() : '')), Number(x.doc_count) || 0]));
+    // the bucket key is epoch ms; key_as_string follows the field's format and time zone, so it is only a fallback
+    const points = keepPoints((b.tl?.buckets || []).map((/** @type {any} */ x) => [Number.isFinite(x.key) ? new Date(x.key).toISOString() : String(x.key_as_string || ''), Number(x.doc_count) || 0]));
+    // 5xx = distinct trace ids only when the records are known to be doubled (twins here, or the double-record check)
+    // and no --access-filter already keeps one record per request; otherwise every 5xx record is a request
+    const useDistinct = !o.accessFilter && (twinSet.size > 0 || !!o.doubled) && distinct != null && distinct <= b.doc_count;
+    if (useDistinct) distinctUsed = true;
     endpoints.push({ method: /^[A-Z]{1,10}$/.test(m0) ? m0 : 'OTHER', path: cleanText(templatePath(String(b.key), { keep: new Set(o.keep ?? []) })),
-      errors5xx: distinct != null && distinct <= b.doc_count ? distinct : b.doc_count, records5xx: b.doc_count, traces: traces.length, messages,
+      errors5xx: useDistinct ? /** @type {number} */ (distinct) : b.doc_count, records5xx: b.doc_count, traces: traces.length, messages,
       ...(points.length ? { timeline: { stepMinutes: step, points } } : {}) });
   }
   if (reused) log(`Error texts: ${reused} trace id(s) seen on more than one request were skipped.`);
@@ -320,7 +327,7 @@ export async function collectErrors(search, o) {
   ].join('; ');
   return {
     since: `last ${hours} h`,
-    note: cleanText(`Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request read once' : ''}; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`),
+    note: cleanText(`Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request read once' : ''}; ${distinctUsed ? '5xx = distinct trace ids (two records per request)' : '5xx = 5xx records'}. Digits, UUIDs, e-mails and secret-looking values masked.`),
     fields: { trace: o.traceField, error: o.errorField, ...(o.levelField && level !== 'any' ? { level: o.levelField } : {}) },
     ...(twins ? { twinTraces: twins } : {}),
     endpoints,

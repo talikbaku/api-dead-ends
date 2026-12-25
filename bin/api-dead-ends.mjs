@@ -229,7 +229,8 @@ Kibana's Dev Tools proxy with your session (needs Playwright). Nothing is saved 
   --error-service S  only error texts from these services   --error-level any   no level filter
   --duration-field F request duration field (numeric; detected by default: event.duration, transaction.duration.us,
                      request_time, latencies.request, duration_ms, duration, latency, …) → columns dur and dur5xx
-  --duration-unit U  ns, us, ms or s (default: from the field name, or guessed from the median and printed)
+  --duration-unit U  ns, us, ms or s (default: from the field name, or guessed from the median and max and printed;
+                     values that fit both ms and s → no buckets and a message asking for this flag)
 api-dead-ends fetch victorialogs --url http://<victoria-logs>:9428 [--service S] [--days 7] [--daily|--hourly] [--errors errors.json] [-o usage.csv]
 Reads VictoriaLogs over its HTTP API (LogsQL, read-only). Method/path/status/trace fields are detected from the data
 (Kong, APISIX, nginx, Envoy, OpenTelemetry names); override with --method-field / --path-field / --status-field.
@@ -240,8 +241,8 @@ Reads VictoriaLogs over its HTTP API (LogsQL, read-only). Method/path/status/tra
   --error-match RE   error-text pattern used when the logs have no level field
   --host H           keep only these hosts (comma-separated)   --host-field F   host field name (detected by default)
   --max-rows N       groups per day (default 50000); more → a warning, only the biggest kept
-  --duration-field F / --duration-unit U   request duration buckets, as for fetch kibana (fetch elasticsearch: field only
-                     when given, default unit ms)`,
+  --duration-field F / --duration-unit U   request duration buckets, as for fetch kibana (fetch elasticsearch: only
+                     when --duration-field is given; unit from --duration-unit, the field name, or the values; printed)`,
   report: `api-dead-ends report --usage usage.csv [--spec <openapi.json|yaml>] [--days N] [--out DIR] [--json]
 Writes report.md, report.json and report.html (with --out), or prints Markdown / JSON. Without --spec the report covers
 traffic only (server errors, 5xx durations, changes; the endpoints come from the usage table): undocumented and
@@ -649,6 +650,19 @@ try {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
     };
+    // duration unit: --duration-unit, the field name (event.duration → ns …), or the values (median and max)
+    if (fields.durationField) {
+      const { isUnit, knownUnit, guessUnit, unitUnclear } = await import('../src/duration.mjs');
+      if (isUnit(fields.durationUnit)) console.error(`Duration: ${fields.durationField} in ${fields.durationUnit} (--duration-unit)`);
+      else if (knownUnit(fields.durationField)) console.error(`Duration: ${fields.durationField} in ${knownUnit(fields.durationField)} (from the field name; --duration-unit to change)`);
+      else {
+        const filter = [{ range: { [fields.timeField || '@timestamp']: { gte: 'now-1d' } } }, ...(fields.service ? [{ match_phrase: { [fields.serviceField || 'service.name']: fields.service } }] : [])];
+        const st = await es.durationStats(search, { field: fields.durationField, filter });
+        const u = guessUnit(st.median, st.max);
+        if (u) { fields.durationUnit = u; console.error(`Duration: ${fields.durationField} in ${u} (guessed from the values; --duration-unit to change)`); }
+        else { console.error(unitUnclear(fields.durationField, st.median, st.max)); fields.durationField = undefined; }
+      }
+    }
     const { rows, skipped } = await es.collect(search, { ...fields, windowHours: v['window-hours'] ? Number(v['window-hours']) : 3, onProgress: (m) => console.error(m) });
     /** @type {Map<string, any>} */
     const acc = new Map();

@@ -3,7 +3,7 @@
 // Verified on a real production cluster through Kibana:
 // a full 15-day query hits the proxy timeout; 3-hour windows take 3-10 s each.
 
-import { esRanges, isUnit } from '../duration.mjs';
+import { esRanges, isUnit, knownUnit } from '../duration.mjs';
 
 /** Painless: the same templating as src/template.mjs (simplified: numbers, IDs with digits ≥ 6 chars, '@'). */
 export const NORMALIZE_PAINLESS = `
@@ -48,7 +48,7 @@ export const NORMALIZE_PAINLESS = `
  * @property {number} [size]
  * @property {string[]} [keep]      literal spec segments that must not be folded (see literalSegments)
  * @property {string} [durationField] numeric request duration field: adds bucket counts (all requests, 5xx only)
- * @property {string} [durationUnit]  ns, us, ms (default) or s
+ * @property {string} [durationUnit]  ns, us, ms or s (default: from the field name, e.g. event.duration → ns; else ms)
  */
 
 /** @param {EsOptions} o */
@@ -96,7 +96,7 @@ export function buildQuery(o = {}) {
           last_seen: { max: { field: f.time } },
           status: { terms: { field: f.status, size: 20 } },
           ...(o.durationField ? (() => {
-            const ranges = esRanges(isUnit(o.durationUnit) ? o.durationUnit : 'ms');
+            const ranges = esRanges(durationUnitOf(o));
             return { dur: { range: { field: o.durationField, ranges } }, dur5: { filter: { range: { [f.status]: { gte: 500 } } }, aggs: { r: { range: { field: o.durationField, ranges } } } } };
           })() : {}),
         },
@@ -105,9 +105,30 @@ export function buildQuery(o = {}) {
   };
 }
 
+/** The unit the duration buckets use: --duration-unit, else the unit the field name implies, else ms. @param {EsOptions} o */
+export function durationUnitOf(o) {
+  return isUnit(o.durationUnit) ? o.durationUnit : knownUnit(o.durationField) ?? 'ms';
+}
+
+/**
+ * Median and maximum of a numeric field (one size-0 query, counts only). Nulls when the query fails.
+ * @param {(body: any) => Promise<any>} search @param {{ field: string, filter: any[] }} q
+ */
+export async function durationStats(search, q) {
+  try {
+    const r = await search({ size: 0, query: { bool: { filter: [...q.filter, { exists: { field: q.field } }] } },
+      aggs: { p: { percentiles: { field: q.field, percents: [50] } }, mx: { max: { field: q.field } } } });
+    const v = r?.aggregations?.p?.values;
+    const median = v ? Number(v['50.0'] ?? v['50'] ?? Object.values(v)[0]) : null;
+    const mx = r?.aggregations?.mx?.value;
+    return { median: median != null && Number.isFinite(median) ? median : null, max: mx == null || !Number.isFinite(Number(mx)) ? null : Number(mx) };
+  } catch { return { median: null, max: null }; }
+}
+
 /** Text for Kibana Dev Tools → Console. */
 export function queryText(/** @type {EsOptions & { index?: string }} */ o = {}) {
   return [
+    ...(o.durationField ? [`# Duration buckets: ${o.durationField} read in ${durationUnitOf(o)}${isUnit(o.durationUnit) ? ' (--duration-unit)' : knownUnit(o.durationField) ? ' (from the field name)' : ' (default; pass --duration-unit if the field is in another unit)'}.`] : []),
     '# Kibana: Dev Tools → Console. Run, then repeat with "after": <aggregations.ep.after_key> until after_key is absent.',
     '# Save every response into one file (one JSON per page, or a JSON array), then: api-dead-ends convert elasticsearch <file>',
     '# If it times out, narrow "gte"/"lt" to a few hours per request (3 h windows worked on ~6M req/day).',

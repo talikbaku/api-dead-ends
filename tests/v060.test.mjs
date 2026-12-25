@@ -260,7 +260,7 @@ test('duration buckets: strict parsing, additive, summary with a timeout hint', 
   assert.deepEqual(esRanges('s')[0], { key: '0.1', to: 0.1 });
   assert.match(vlBuckets('request_time', 's'), /^count\(\) if \(request_time:<0\.1\) d0, count\(\) if \(request_time:>=0\.1 request_time:<0\.5\) d1/);
   assert.match(vlBuckets('d', 'ns'), /d:>=100000000 d:<500000000/);
-  assert.deepEqual([guessUnit(0.2), guessUnit(180), guessUnit(250000), guessUnit(3e8), guessUnit(null)], ['s', 'ms', 'us', 'ns', 'ms']);
+  assert.deepEqual([guessUnit(0.2), guessUnit(180), guessUnit(250000), guessUnit(3e8), guessUnit(null)], ['s', 'ms', 'us', 'ns', null]);
   assert.deepEqual(pickDuration(new Map([['duration_ms', 5], ['event.duration', 50]])), { field: 'event.duration', unit: 'ns' });
   assert.deepEqual(pickDuration(new Map([['latency', 5]])), { field: 'latency', unit: null });
   assert.deepEqual(pickDuration(new Map(), { field: 'took', unit: 's' }), { field: 'took', unit: 's' });

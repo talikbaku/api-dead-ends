@@ -24,18 +24,39 @@ export const DURATION_CANDIDATES = [
 /** @param {unknown} u @returns {u is keyof typeof DUR_UNITS} */
 export const isUnit = (u) => typeof u === 'string' && Object.hasOwn(DUR_UNITS, u);
 
+/** The unit a known field name implies (event.duration → ns, request_time → s …), or null. @param {string|undefined} field */
+export function knownUnit(field) {
+  return (field && DURATION_CANDIDATES.find(([n]) => n === field)?.[1]) || null;
+}
+
 /**
- * Unit for a field without one in its name, from the median value: HTTP medians are rarely under 1 ms or over 100 s.
+ * Unit for a field without one in its name, from its median and its largest value (or p99). HTTP medians are rarely
+ * under 1 ms or over 100 s, but a median of 0.5–100 fits both milliseconds and seconds (a service that mostly waits
+ * for a 20 s timeout has a median of about 20 in seconds). There the largest value decides: ≥ 1000 → ms (in seconds
+ * that would be a request of over 16 minutes), < 600 → s (in milliseconds nothing over 0.6 s in a whole day of
+ * traffic). Otherwise, or without the values: null — the caller asks for --duration-unit instead of guessing.
  * @param {number|null|undefined} median
- * @returns {keyof typeof DUR_UNITS}
+ * @param {number|null|undefined} [max] the largest value or a high percentile
+ * @returns {keyof typeof DUR_UNITS | null}
  */
-export function guessUnit(median) {
+export function guessUnit(median, max) {
   const m = Number(median);
-  if (!Number.isFinite(m) || m <= 0) return 'ms';
+  if (median == null || !Number.isFinite(m) || m <= 0) return null;
   if (m < 0.5) return 's';
   if (m > 1e7) return 'ns';
   if (m > 1e5) return 'us';
-  return 'ms';
+  if (m > 100) return 'ms';
+  const x = Number(max);
+  if (max == null || !Number.isFinite(x) || x <= 0) return null;
+  if (x >= 1000) return 'ms';
+  if (x < 600) return 's';
+  return null;
+}
+
+/** Message when the unit cannot be told from the values. @param {string} field @param {unknown} median @param {unknown} max */
+export function unitUnclear(field, median, max) {
+  const v = (/** @type {unknown} */ x) => (x == null || !Number.isFinite(Number(x)) ? '?' : String(+Number(x).toPrecision(4)));
+  return `Duration: cannot tell the unit of ${field} from its values (median ${v(median)}, max ${v(max)}: milliseconds or seconds?). No duration buckets this time; pass --duration-unit ms (or s, us, ns) to add them.`;
 }
 
 /**

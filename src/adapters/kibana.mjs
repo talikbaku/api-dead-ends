@@ -6,8 +6,8 @@
 // Verified on a real production Kibana (Elastic 8.x).
 
 import { loadPlaywright, PLAYWRIGHT_HINT } from '../probe.mjs';
-import { collect } from './elasticsearch.mjs';
-import { DURATION_CANDIDATES, pickDuration, guessUnit, isUnit } from '../duration.mjs';
+import { collect, durationStats } from './elasticsearch.mjs';
+import { DURATION_CANDIDATES, pickDuration, guessUnit, unitUnclear } from '../duration.mjs';
 import { collectErrors, pickErrorFields, pickLevelField, checkDoubleRecords, ERROR_FIELD_CANDIDATES } from './errortexts.mjs';
 
 const HDR = { 'kbn-xsrf': 'true', 'content-type': 'application/json', 'x-elastic-internal-origin': 'Kibana' };
@@ -77,7 +77,7 @@ export async function fetchKibana(o) {
       || CANDIDATES[k].map((n) => [agg.has(n) ? n : `${n}.keyword`, cnt.get(n) ?? 0]).filter(([n, c]) => agg.has(String(n)) && Number(c) > 0).sort((a, b) => Number(b[1]) - Number(a[1]))[0]?.[0];
     const F = { methodField: pick('method', o.methodField), pathField: pick('path', o.pathField), statusField: pick('status', o.statusField) };
     if (!F.pathField) throw new Error(`no path field found for service "${o.service}" — pass --path-field`);
-    const dur = await pickKibanaDuration(search, { o, cnt, numeric, svcField, timeField });
+    const dur = await pickKibanaDuration(search, { o, cnt, numeric, svcField, timeField, log });
     log(`Fields: ${F.methodField} · ${F.pathField} · ${F.statusField}${dur ? ` · duration ${dur.field} in ${dur.unit}${dur.guessed ? ' (unit guessed from the values; --duration-unit to change)' : ''}` : ' · no duration field (--duration-field to set one)'}`);
     // Two records per failed request? (counts only; never stops the export)
     /** @type {any} */
@@ -106,7 +106,7 @@ export async function fetchKibana(o) {
       else {
         const levelField = pickLevelField(agg);
         log(`Error texts: ${errorField} via ${traceField}${levelField && o.errorLevel !== 'any' ? `, ${levelField} = ${o.errorLevel || 'error'}` : ''}, last ${o.errorHours ?? 24} h…`);
-        errors = await collectErrors(search, { ...o, ...F, serviceField: svcField, timeField, traceField, errorField, levelField, hours: o.errorHours ?? 24, rawPath: /http\.route/.test(String(F.pathField)), log,
+        errors = await collectErrors(search, { ...o, ...F, serviceField: svcField, timeField, traceField, errorField, levelField, doubled: !!doubleRecords?.doubled, hours: o.errorHours ?? 24, rawPath: /http\.route/.test(String(F.pathField)), log,
           methodField: String(F.methodField), pathField: String(F.pathField), statusField: String(F.statusField) });
       }
     } catch (e) {
@@ -122,9 +122,10 @@ export async function fetchKibana(o) {
 
 /**
  * The duration field and its unit: --duration-field / --duration-unit, or the most filled numeric candidate.
- * A name without a unit (duration, latency, …) gets one from its median (one percentiles query, counts only).
+ * A name without a unit (duration, latency, …) gets one from its median and maximum (one size-0 query, counts only);
+ * when the values fit both milliseconds and seconds, no duration is read and a message asks for --duration-unit.
  * @param {(body: any) => Promise<any>} search
- * @param {{ o: { service: string, durationField?: string, durationUnit?: string }, cnt: Map<string, number>, numeric: Set<string>, svcField: string, timeField: string }} x
+ * @param {{ o: { service: string, durationField?: string, durationUnit?: string }, cnt: Map<string, number>, numeric: Set<string>, svcField: string, timeField: string, log?: (s: string) => void }} x
  * @returns {Promise<{ field: string, unit: 'ns'|'us'|'ms'|'s', guessed: boolean } | null>}
  */
 export async function pickKibanaDuration(search, x) {
@@ -133,13 +134,9 @@ export async function pickKibanaDuration(search, x) {
   const p = pickDuration(new Map([...x.cnt].filter(([n]) => x.numeric.has(n))), { field: o.durationField, unit: o.durationUnit });
   if (!p) return null;
   if (p.unit) return { field: p.field, unit: p.unit, guessed: false };
-  let median = null;
-  try {
-    const r = await search({ size: 0, query: { bool: { filter: [{ match_phrase: { [x.svcField]: o.service } }, { range: { [x.timeField]: { gte: 'now-1d' } } }, { exists: { field: p.field } }] } },
-      aggs: { p: { percentiles: { field: p.field, percents: [50] } } } });
-    const v = r?.aggregations?.p?.values;
-    median = v ? Number(v['50.0'] ?? v['50'] ?? Object.values(v)[0]) : null;
-  } catch { /* fall back to ms */ }
-  const unit = guessUnit(median);
-  return { field: p.field, unit: isUnit(unit) ? unit : 'ms', guessed: true };
+  const st = await durationStats(search, { field: p.field, filter: [{ match_phrase: { [x.svcField]: o.service } }, { range: { [x.timeField]: { gte: 'now-1d' } } }] });
+  const unit = guessUnit(st.median, st.max);
+  if (!unit) { (x.log || (() => {}))(unitUnclear(p.field, st.median, st.max)); return null; }
+  return { field: p.field, unit, guessed: true };
 }
+

@@ -6,7 +6,7 @@
 
 import { maskText, goodTraceId, traceKind, keepPoints, timelineStep, doubleRecordWarning, TWIN_MS } from './errortexts.mjs';
 import { templatePath } from '../template.mjs';
-import { DUR_KEYS, pickDuration, guessUnit, vlBuckets } from '../duration.mjs';
+import { DUR_KEYS, pickDuration, guessUnit, unitUnclear, vlBuckets } from '../duration.mjs';
 import { cleanText } from '../usage.mjs';
 import { UNSAFE } from '../textsafe.mjs';
 
@@ -123,13 +123,18 @@ export async function fetchVictoriaLogs(request, o) {
   if (dp) {
     let unit = dp.unit, guessed = false;
     if (!unit) {
+      // unit from the median and the largest value; values that fit both ms and s → no duration, ask for --duration-unit
       guessed = true;
+      let p50 = null, mx = null;
       try {
-        const j = parseLines(await request('/select/logsql/query', { query: `${base} ${fq(dp.field)}:* | stats quantile(0.5, ${fq(dp.field)}) p50`, start: iso(now - 864e5), end: iso(now) }))[0];
-        unit = guessUnit(j ? Number(j.p50) : null);
-      } catch { unit = 'ms'; }
+        const j = parseLines(await request('/select/logsql/query', { query: `${base} ${fq(dp.field)}:* | stats quantile(0.5, ${fq(dp.field)}) p50, max(${fq(dp.field)}) mx`, start: iso(now - 864e5), end: iso(now) }))[0];
+        const num = (/** @type {unknown} */ v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+        if (j) { p50 = num(j.p50); mx = num(j.mx); }
+      } catch { /* unknown: asked for below */ }
+      unit = guessUnit(p50, mx);
+      if (!unit) log(plain(unitUnclear(dp.field, p50, mx)));
     }
-    dur = { field: dp.field, unit: unit || 'ms', guessed };
+    if (unit) dur = { field: dp.field, unit, guessed };
   }
   log(plain(`Fields: method=${F.methodField} path=${F.pathField} status=${F.statusField}${F.traceField ? ` trace=${F.traceField}` : ''}${F.hostField ? ` host=${F.hostField}` : ''}${dur ? ` duration=${dur.field} (${dur.unit}${dur.guessed ? ', guessed from the values; --duration-unit to change' : ''})` : ''}`));
 
@@ -209,7 +214,7 @@ export async function fetchVictoriaLogs(request, o) {
       // the usage table is the main result: a failure here must not lose it
       try {
         errors = await collectVlErrors(request, { ...F, traceField: F.traceField, base, ...(kept ? { scope, kept } : {}), errorField: o.errorField || '_msg', hours: o.errorHours ?? 24, now, keep: o.keep ? new Set(o.keep) : undefined,
-          errorService: o.errorService, serviceField: o.serviceField, errorLevel: o.errorLevel, errorMatch: o.errorMatch, log });
+          errorService: o.errorService, serviceField: o.serviceField, errorLevel: o.errorLevel, errorMatch: o.errorMatch, accessFilter: o.accessFilter, doubled: !!doubleRecords?.doubled, log });
       }
       catch (e) { log(`Error texts skipped: ${plain(String(/** @type {Error} */ (e).message)).slice(0, 200)}`); }
     }
@@ -226,7 +231,8 @@ export async function fetchVictoriaLogs(request, o) {
  * @param {VlRequest} request
  * `scope` (service and host only) and `kept` (--access-filter / --exclude-filter as one LogsQL filter): see the twin check below.
  * @param {{ methodField: string, pathField: string, statusField: string, traceField: string, errorField: string, base: string, scope?: string, kept?: string, hours: number, now: number,
- *   top?: number, keep?: Set<string>, errorService?: string, serviceField?: string, errorLevel?: string, errorMatch?: string, levelField?: string, log?: (s: string) => void }} o
+ *   top?: number, keep?: Set<string>, errorService?: string, serviceField?: string, errorLevel?: string, errorMatch?: string, levelField?: string, log?: (s: string) => void,
+ *   accessFilter?: string, doubled?: boolean }} o  accessFilter: the --access-filter LogsQL (the twin's access record is left out); doubled: the double-record check fired
  */
 export async function collectVlErrors(request, o) {
   const log = o.log || (() => {});
@@ -253,7 +259,7 @@ export async function collectVlErrors(request, o) {
   const top = parseLines(await request('/select/logsql/query', { query: topQ, ...range }));
   const step = timelineStep(o.hours);
   const endpoints = [];
-  let reused = 0, twins = 0;
+  let reused = 0, twins = 0, distinctUsed = false;
   for (const b of top) {
     let traces = jsonArray(b.traces).map(String).filter(goodTraceId);
     /** @type {Set<string>} */
@@ -285,8 +291,10 @@ export async function collectVlErrors(request, o) {
       const list = (/** @type {string[]} */ a) => a.map((x) => JSON.stringify(x)).join(',');
       // not limited to the gateway: the error is usually written by the app behind it (narrow with --error-service).
       // Ordinary traces: records without a status; twins: also the record with a status that carries the error text.
+      // With --access-filter the twin's access record is left out: only the other record carries the error text.
+      const twinPart = o.accessFilter ? `(${tr}:in(${list(tw)}) -(${o.accessFilter}))` : `${tr}:in(${list(tw)})`;
       const who = !tw.length ? `${tr}:in(${list(traces)}) -${s}:*`
-        : plain.length ? `${tr}:in(${list(traces)}) (-${s}:* or ${tr}:in(${list(tw)}))` : `${tr}:in(${list(tw)})`;
+        : plain.length ? `${tr}:in(${list(traces)}) (-${s}:* or ${twinPart})` : twinPart;
       const q = `${who} ${ef}:* ${svcF} ${lvlF} | stats by (${ef}) count() n, min(_time) first, uniq_values(${tr}) limit 1 ex | sort by (n desc) | limit 50`.replace(/ {2,}/g, ' ');
       /** @type {Map<string, { text: string, count: number, firstSeen: string, trace: string }>} */
       const grouped = new Map();
@@ -311,8 +319,11 @@ export async function collectVlErrors(request, o) {
     } catch { /* the timeline is optional */ }
     const points = keepPoints(pts);
     const e5 = Number(b.e5) || 0, e5u = Number(b.e5u);
+    // 5xx = distinct trace ids only for doubled records (twins, or the double-record check) without --access-filter
+    const useDistinct = !o.accessFilter && (twinSet.size > 0 || !!o.doubled) && Number.isFinite(e5u) && e5u > 0 && e5u <= e5;
+    if (useDistinct) distinctUsed = true;
     endpoints.push({ method: /^[A-Z]{1,10}$/.test(m0) ? m0 : 'OTHER', path: cleanText(templatePath(String(b[o.pathField] || ''), { keep: o.keep })),
-      errors5xx: Number.isFinite(e5u) && e5u > 0 && e5u <= e5 ? e5u : e5, records5xx: e5, traces: traces.length, messages,
+      errors5xx: useDistinct ? e5u : e5, records5xx: e5, traces: traces.length, messages,
       ...(points.length ? { timeline: { stepMinutes: step, points } } : {}) });
   }
   if (reused) log(`Error texts: ${reused} trace id(s) seen on more than one request were skipped.`);
@@ -323,7 +334,7 @@ export async function collectVlErrors(request, o) {
   ].join('; ');
   return {
     since: `last ${o.hours} h`,
-    note: plain(`Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request read once' : ''}; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`).slice(0, 400),
+    note: plain(`Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request read once' : ''}; ${distinctUsed ? '5xx = distinct trace ids (two records per request)' : '5xx = 5xx records'}. Digits, UUIDs, e-mails and secret-looking values masked.`).slice(0, 400),
     fields: { trace: o.traceField, error: o.errorField, ...(levelField && level !== 'any' ? { level: levelField } : {}) },
     ...(twins ? { twinTraces: twins } : {}),
     endpoints,
