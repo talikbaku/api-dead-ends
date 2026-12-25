@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-25
 
 - **Two records per failed request, error texts:** `--errors` now applies `--access-filter` and `--exclude-filter` to the 5xx query and to the check for reused trace ids (before, `fetch kibana --errors` ignored them). A trace id with exactly two records of one request — same path, same status, at most 5 s apart — is read once, and its error text is taken from the record that has the error field; before, such texts were dropped together with every record that had a status. Any other trace id with several records is still skipped (a resent `traceparent` still cannot pull other requests' logs in); with `--access-filter`, two records that pass the filter count as two requests. The 5xx count per endpoint in `errors.json` is the number of distinct trace ids when records are doubled and no `--access-filter` is set, otherwise the number of 5xx records (`records5xx` keeps the record count). Elasticsearch/Kibana and VictoriaLogs.
 - **Two records per failed request, a warning:** `fetch kibana` and `fetch victorialogs` compare 5xx records with distinct trace ids over the last hour (one count-only query) and warn at 1.8 or more records per request, suggesting `--access-filter`; `errors.json` keeps the counts (`doubleRecords`) and the report shows them with the error texts. `fetch kibana --help` now lists `--access-filter` and `--exclude-filter`.

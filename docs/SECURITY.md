@@ -44,7 +44,7 @@ Error texts (`--errors`) are free text from your logs. Only error-level records 
 
 - Use Node.js 22, 24 or 26 with the latest security release (at least 22.24.0 / 24.24.0 / 26.15.1). Node 20, 23 and 25 are end-of-life.
 - Install the Claude Code plugin with Claude Code 2.1.179 or newer, which honours the commit pin in the marketplace entry.
-- Pin the version in MCP configs (`api-dead-ends@0.5.0`), never an unpinned `npx`.
-- To verify a release without running it: `npm pack api-dead-ends@0.5.0`, compare `shasum -a 512 api-dead-ends-0.5.0.tgz | cut -d' ' -f1 | xxd -r -p | base64` with `npm view api-dead-ends@0.5.0 dist.integrity` (after `sha512-`), unpack it and `diff -r package/ <git checkout of tag v0.5.0>` — only files outside the package's `files` list should differ.
+- Pin the version in MCP configs (`api-dead-ends@0.6.0`), never an unpinned `npx`.
+- To verify a release without running it: `npm pack api-dead-ends@0.6.0`, compare `shasum -a 512 api-dead-ends-0.6.0.tgz | cut -d' ' -f1 | xxd -r -p | base64` with `npm view api-dead-ends@0.6.0 dist.integrity` (after `sha512-`), unpack it and `diff -r package/ <git checkout of tag v0.6.0>` — only files outside the package's `files` list should differ.
 - Keep `--errors` off production logs unless narrowed with `--error-service`; filter gateway logs by host (`--host`).
 - Delete raw `response.json` exports after `convert`; review `usage.csv` / reports before sharing — a secret made only of lowercase letters in a URL path cannot be told apart from a word.
