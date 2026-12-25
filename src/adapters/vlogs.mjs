@@ -4,7 +4,7 @@
 // (gateway access logs: Kong, APISIX, nginx, Envoy, OpenTelemetry names), so no preset is needed.
 // IDs (UUIDs, numbers) are folded on the server; the rest of the path templating happens here.
 
-import { maskText, goodTraceId } from './errortexts.mjs';
+import { maskText, goodTraceId, traceKind, keepPoints, timelineStep, TWIN_MS } from './errortexts.mjs';
 import { templatePath } from '../template.mjs';
 import { cleanText } from '../usage.mjs';
 import { UNSAFE } from '../textsafe.mjs';
@@ -100,6 +100,8 @@ export async function fetchVictoriaLogs(request, o) {
   const now = o.now ?? Date.now();
   const days = o.days ?? 7;
   let base = baseFilter(o);
+  let scope = baseFilter({ service: o.service, serviceField: o.serviceField });
+  const kept = [o.accessFilter ? `(${o.accessFilter})` : '', o.excludeFilter ? `-(${o.excludeFilter})` : ''].filter(Boolean).join(' ');
   const iso = (/** @type {number} */ t) => new Date(t).toISOString();
 
   // 1. detect fields on the last day of data
@@ -119,6 +121,7 @@ export async function fetchVictoriaLogs(request, o) {
   if (o.host) {
     if (!F.hostField) throw new Error('VictoriaLogs: --host given but no host field found. Pass --host-field.');
     base = `${base} ${fq(F.hostField)}:in(${inList(o.host)})`;
+    scope = `${scope} ${fq(F.hostField)}:in(${inList(o.host)})`;
     log(plain(`Host filter: ${F.hostField} in ${o.host}`.slice(0, 200)));
   } else if (F.hostField && !(o.accessFilter || '').includes(F.hostField)) {
     const h = fq(F.hostField);
@@ -170,7 +173,7 @@ export async function fetchVictoriaLogs(request, o) {
       if (/request/i.test(F.traceField)) log(`Note: ${plain(F.traceField)} is a request id set by clients; error texts are taken only from records that share it.`);
       // the usage table is the main result: a failure here must not lose it
       try {
-        errors = await collectVlErrors(request, { ...F, traceField: F.traceField, base, errorField: o.errorField || '_msg', hours: o.errorHours ?? 24, now, keep: o.keep ? new Set(o.keep) : undefined,
+        errors = await collectVlErrors(request, { ...F, traceField: F.traceField, base, ...(kept ? { scope, kept } : {}), errorField: o.errorField || '_msg', hours: o.errorHours ?? 24, now, keep: o.keep ? new Set(o.keep) : undefined,
           errorService: o.errorService, serviceField: o.serviceField, errorLevel: o.errorLevel, errorMatch: o.errorMatch, log });
       }
       catch (e) { log(`Error texts skipped: ${plain(String(/** @type {Error} */ (e).message)).slice(0, 200)}`); }
@@ -185,7 +188,8 @@ export async function fetchVictoriaLogs(request, o) {
  * otherwise by an error-looking message — and (4) come from --error-service when given. Trace ids that appear on
  * more than one access record are dropped: a client can resend a trace id (traceparent) to pull in other logs.
  * @param {VlRequest} request
- * @param {{ methodField: string, pathField: string, statusField: string, traceField: string, errorField: string, base: string, hours: number, now: number,
+ * `scope` (service and host only) and `kept` (--access-filter / --exclude-filter as one LogsQL filter): see the twin check below.
+ * @param {{ methodField: string, pathField: string, statusField: string, traceField: string, errorField: string, base: string, scope?: string, kept?: string, hours: number, now: number,
  *   top?: number, keep?: Set<string>, errorService?: string, serviceField?: string, errorLevel?: string, errorMatch?: string, levelField?: string, log?: (s: string) => void }} o
  */
 export async function collectVlErrors(request, o) {
@@ -209,24 +213,45 @@ export async function collectVlErrors(request, o) {
   const lvlF = level === 'any' ? ''
     : levelField ? `${fq(levelField)}:~${JSON.stringify(level === 'warn' ? WARN_LEVELS : ERROR_LEVELS)}`
       : `${ef}:~${JSON.stringify(o.errorMatch || DEFAULT_ERROR_MATCH)}`;
-  const topQ = `${o.base} ${s}:>=500 ${tr}:* | ${foldPipes(o.pathField)} | stats by (${m}, ${p}) count() e5, uniq_values(${tr}) limit 300 traces | sort by (e5 desc) | limit ${o.top ?? 5}`;
+  const topQ = `${o.base} ${s}:>=500 ${tr}:* | ${foldPipes(o.pathField)} | stats by (${m}, ${p}) count() e5, count_uniq(${tr}) e5u, uniq_values(${tr}) limit 300 traces | sort by (e5 desc) | limit ${o.top ?? 5}`;
   const top = parseLines(await request('/select/logsql/query', { query: topQ, ...range }));
+  const step = timelineStep(o.hours);
   const endpoints = [];
-  let reused = 0;
+  let reused = 0, twins = 0;
   for (const b of top) {
     let traces = jsonArray(b.traces).map(String).filter(goodTraceId);
+    /** @type {Set<string>} */
+    const twinSet = new Set();
     if (traces.length) {
-      // a trace id on more than one access record was resent by a client (or reused): never read its logs
-      const rq = `${o.base} ${tr}:in(${traces.map((x) => JSON.stringify(x)).join(',')}) | stats by (${tr}) count() n | filter n:>1`;
-      const many = new Set(parseLines(await request('/select/logsql/query', { query: rq, ...range })).map((x) => String(x[o.traceField] ?? '')));
+      // A trace id on more than one access record was resent by a client (or reused): never read its logs.
+      // Exception: exactly two records of one request (same path and status, seconds apart) — see traceKind.
+      // o.base already holds --access-filter / --exclude-filter, so `n` counts the records the usage table counts.
+      // With --access-filter / --exclude-filter (o.kept), every record of the trace is counted (o.scope: service and host
+      // only), and `k` counts the records those filters keep: two kept records are two requests.
+      const kept = o.kept && o.scope ? `, count() if (${o.kept}) k` : '';
+      const rq = `${kept ? o.scope : o.base} ${s}:* ${tr}:in(${traces.map((x) => JSON.stringify(x)).join(',')}) | stats by (${tr}) count() n${kept}, count_uniq(${p}) np, count_uniq(${s}) ns, min(_time) t0, max(_time) t1 | filter n:>1`;
+      const many = new Set();
+      for (const x of parseLines(await request('/select/logsql/query', { query: rq, ...range }))) {
+        const key = String(x[o.traceField] ?? '');
+        const num = (/** @type {unknown} */ v) => (v == null || v === '' ? null : Number(v));
+        const kind = traceKind({ n: Number(x.n) || 0, kept: kept ? num(x.k) ?? 2 : null, paths: num(x.np), statuses: num(x.ns), first: x.t0 ? Date.parse(String(x.t0)) : null, last: x.t1 ? Date.parse(String(x.t1)) : null });
+        if (kind === 'twin') twinSet.add(key);
+        else if (kind === 'reused') many.add(key);
+      }
       const before = traces.length;
       traces = traces.filter((x) => !many.has(x));
       reused += before - traces.length;
+      twins += [...twinSet].filter((x) => traces.includes(x)).length;
     }
     const messages = [];
     if (traces.length) {
-      // not limited to the gateway: the error is usually written by the app behind it (narrow with --error-service)
-      const q = `${tr}:in(${traces.map((x) => JSON.stringify(x)).join(',')}) -${s}:* ${ef}:* ${svcF} ${lvlF} | stats by (${ef}) count() n, min(_time) first, uniq_values(${tr}) limit 1 ex | sort by (n desc) | limit 50`.replace(/ {2,}/g, ' ');
+      const plain = traces.filter((x) => !twinSet.has(x)), tw = traces.filter((x) => twinSet.has(x));
+      const list = (/** @type {string[]} */ a) => a.map((x) => JSON.stringify(x)).join(',');
+      // not limited to the gateway: the error is usually written by the app behind it (narrow with --error-service).
+      // Ordinary traces: records without a status; twins: also the record with a status that carries the error text.
+      const who = !tw.length ? `${tr}:in(${list(traces)}) -${s}:*`
+        : plain.length ? `${tr}:in(${list(traces)}) (-${s}:* or ${tr}:in(${list(tw)}))` : `${tr}:in(${list(tw)})`;
+      const q = `${who} ${ef}:* ${svcF} ${lvlF} | stats by (${ef}) count() n, min(_time) first, uniq_values(${tr}) limit 1 ex | sort by (n desc) | limit 50`.replace(/ {2,}/g, ' ');
       /** @type {Map<string, { text: string, count: number, firstSeen: string, trace: string }>} */
       const grouped = new Map();
       for (const x of parseLines(await request('/select/logsql/query', { query: q, ...range }))) {
@@ -240,17 +265,31 @@ export async function collectVlErrors(request, o) {
       messages.push(...[...grouped.values()].sort((a, c) => c.count - a.count).slice(0, 8));
     }
     const m0 = String(b[o.methodField] || '').toUpperCase();
-    endpoints.push({ method: /^[A-Z]{1,10}$/.test(m0) ? m0 : 'OTHER', path: cleanText(templatePath(String(b[o.pathField] || ''), { keep: o.keep })), errors5xx: Number(b.e5) || 0, traces: traces.length, messages });
+    // 5xx per minute for this endpoint (counts only)
+    /** @type {Array<[string, number]>} */
+    let pts = [];
+    try {
+      const mv = String(b[o.methodField] ?? ''), pv = String(b[o.pathField] ?? '');
+      const tq = `${o.base} ${s}:>=500 ${tr}:* | ${foldPipes(o.pathField)} | filter ${m}:=${JSON.stringify(mv)} ${p}:=${JSON.stringify(pv)} | stats by (_time:${step}m) count() n`;
+      pts = parseLines(await request('/select/logsql/query', { query: tq, ...range })).map((x) => /** @type {[string, number]} */ ([String(x._time || ''), Number(x.n) || 0]));
+    } catch { /* the timeline is optional */ }
+    const points = keepPoints(pts);
+    const e5 = Number(b.e5) || 0, e5u = Number(b.e5u);
+    endpoints.push({ method: /^[A-Z]{1,10}$/.test(m0) ? m0 : 'OTHER', path: cleanText(templatePath(String(b[o.pathField] || ''), { keep: o.keep })),
+      errors5xx: Number.isFinite(e5u) && e5u > 0 && e5u <= e5 ? e5u : e5, records5xx: e5, traces: traces.length, messages,
+      ...(points.length ? { timeline: { stepMinutes: step, points } } : {}) });
   }
   if (reused) log(`Error texts: ${reused} trace id(s) seen on more than one request were skipped.`);
+  if (twins) log(`Error texts: ${twins} trace id(s) with two records of one request (same path and status, ≤ ${TWIN_MS / 1000} s apart) read once.`);
   const how = [
     level === 'any' ? 'any level' : levelField ? `${levelField} = ${level}${level === 'warn' ? ' or worse' : ''}` : `message matches an error pattern${o.errorMatch ? ' (--error-match)' : ''}`,
     o.errorService ? `services: ${o.errorService}` : 'any service',
   ].join('; ');
   return {
     since: `last ${o.hours} h`,
-    note: plain(`Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h; ${how}; trace ids shared by several requests skipped. Digits, UUIDs, e-mails and secret-looking values masked.`).slice(0, 400),
+    note: plain(`Records without a status in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request counted once, the error text from the one that has it' : ''}. 5xx counted as distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`).slice(0, 400),
     fields: { trace: o.traceField, error: o.errorField, ...(levelField && level !== 'any' ? { level: levelField } : {}) },
+    ...(twins ? { twinTraces: twins } : {}),
     endpoints,
   };
 }

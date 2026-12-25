@@ -133,10 +133,49 @@ export function goodTraceId(x) {
   return /^[\w.:-]{8,128}$/.test(x) && !PLACEHOLDER.has(x.toLowerCase()) && new Set(x).size >= 4;
 }
 
+/** Clause for a `field:"value"` filter (KQL-like, as --access-filter / --exclude-filter take it), or null. @param {string|undefined} q */
+export function filterClause(q) {
+  const m = q && q.match(/^\s*([\w.@-]+)\s*:\s*"?(.*?)"?\s*$/);
+  if (!m) return null;
+  return m[1].endsWith('.keyword') ? { term: { [m[1]]: m[2] } } : { match_phrase: { [m[1]]: m[2] } };
+}
+
+/** Records of one request that may share a trace id: at most this far apart (ms). */
+export const TWIN_MS = 5000;
+
+/**
+ * How a trace id with more than one record is treated. Logs that write two records per failed request (an access
+ * record and an error record, same path and status, within seconds) are "twins": the request is read once, and its
+ * error text is taken from the record that has the error field. Anything else (more records, other paths or statuses,
+ * records far apart, or ≥ 2 records that pass --access-filter) is a trace id resent or reused by a client: never read.
+ * Fails closed: without path/status/time evidence the trace is treated as reused.
+ * @param {{ n: number, kept?: number|null, paths?: number|null, statuses?: number|null, first?: number|null, last?: number|null }} x
+ * @returns {'single'|'twin'|'reused'}
+ */
+export function traceKind(x) {
+  if (x.kept != null && x.kept >= 2) return 'reused';
+  if (!(x.n >= 2)) return 'single';
+  const ok = x.n === 2 && x.paths === 1 && x.statuses === 1 && Number.isFinite(x.first) && Number.isFinite(x.last)
+    && Math.abs(Number(x.last) - Number(x.first)) <= TWIN_MS;
+  return ok ? 'twin' : 'reused';
+}
+
+/** 5xx per time step, non-zero steps only, at most `max` (the busiest ones), in time order. @param {Array<[string, number]>} pts @param {number} [max] */
+export function keepPoints(pts, max = 1500) {
+  const ok = pts.filter(([t, n]) => /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) && Number(n) > 0).map(([t, n]) => /** @type {[string, number]} */ ([t.slice(0, 16), Number(n)]));
+  const top = ok.length > max ? [...ok].sort((a, b) => b[1] - a[1]).slice(0, max) : ok;
+  return top.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+/** Step (minutes) for the 5xx timeline: 1 minute up to 48 hours, coarser beyond (keeps the bucket count small). @param {number} hours */
+export function timelineStep(hours) {
+  return hours <= 48 ? 1 : hours <= 240 ? 5 : hours <= 720 ? 15 : 60;
+}
+
 /**
  * @param {(body: any) => Promise<any>} search
  * @param {{ service?: string, serviceField?: string, methodField: string, pathField: string, statusField: string, timeField: string,
- *   traceField: string, errorField: string, hours?: number, top?: number, excludeFilter?: string, keep?: string[], rawPath?: boolean,
+ *   traceField: string, errorField: string, hours?: number, top?: number, excludeFilter?: string, accessFilter?: string, keep?: string[], rawPath?: boolean,
  *   errorService?: string, errorLevel?: string, levelField?: string|null, log?: (s: string) => void }} o
  */
 export async function collectErrors(search, o) {
@@ -151,41 +190,71 @@ export async function collectErrors(search, o) {
     errFilters.push({ bool: { should: svcs.map((v) => ({ match_phrase: { [o.serviceField || 'service.name']: v } })), minimum_should_match: 1 } });
   }
   if (level !== 'any' && o.levelField) errFilters.push({ regexp: { [o.levelField]: { value: level === 'warn' ? WARN_LEVEL_RE : ERROR_LEVEL_RE, case_insensitive: true } } });
-  const since = `now-${o.hours ?? 24}h`;
+  const hours = o.hours ?? 24;
+  const since = `now-${hours}h`;
   const time = { range: { [o.timeField]: { gte: since } } };
   const base = [time, ...(o.service ? [{ match_phrase: { [o.serviceField || 'service.name']: o.service } }] : [])];
-  const mustNot = [];
-  const m = o.excludeFilter && o.excludeFilter.match(/^\s*([\w.@-]+)\s*:\s*"?(.*?)"?\s*$/);
-  if (m) mustNot.push(m[1].endsWith('.keyword') ? { term: { [m[1]]: m[2] } } : { match_phrase: { [m[1]]: m[2] } });
+  // --access-filter / --exclude-filter: the same records as the usage table (one per request)
+  const access = filterClause(o.accessFilter);
+  const exclude = filterClause(o.excludeFilter);
+  const mustNot = exclude ? [exclude] : [];
   const pathAgg = o.rawPath ? o.pathField : 'ep_path';
+  const step = timelineStep(hours);
   const top = await search({
     size: 0,
-    query: { bool: { filter: [...base, { range: { [o.statusField]: { gte: 500 } } }], must_not: mustNot } },
+    query: { bool: { filter: [...base, ...(access ? [access] : []), { range: { [o.statusField]: { gte: 500 } } }], must_not: mustNot } },
     ...(o.rawPath ? {} : { runtime_mappings: { ep_path: { type: 'keyword', script: { source: NORMALIZE_PAINLESS, params: { f: o.pathField, keep: o.keep ?? [] } } } } }),
-    aggs: { ep: { terms: { field: pathAgg, size: o.top ?? 5 }, aggs: { m: { terms: { field: o.methodField, size: 1 } }, t: { terms: { field: o.traceField, size: 300 } } } } },
+    aggs: { ep: { terms: { field: pathAgg, size: o.top ?? 5 }, aggs: {
+      m: { terms: { field: o.methodField, size: 1 } }, t: { terms: { field: o.traceField, size: 300 } },
+      // requests, not records: distinct trace ids (+ records without one)
+      u: { cardinality: { field: o.traceField } }, nt: { missing: { field: o.traceField } },
+      tl: { date_histogram: { field: o.timeField, fixed_interval: `${step}m`, min_doc_count: 1 } },
+    } } },
   });
   const endpoints = [];
-  let reused = 0;
+  let reused = 0, twins = 0;
   for (const b of top.aggregations.ep.buckets) {
     let traces = b.t.buckets.map((/** @type {any} */ x) => String(x.key)).filter(goodTraceId);
+    /** @type {Set<string>} */
+    const twinSet = new Set();
     if (traces.length) {
-      // a trace id on more than one access record was resent by a client (or reused): never read its logs
+      // A trace id on more than one access record was resent by a client (or reused): never read its logs.
+      // Exception: exactly two records of one request (same path and status, seconds apart) — see traceKind.
       const dup = await search({
         size: 0,
         query: { bool: { filter: [...base, { exists: { field: o.statusField } }, { terms: { [o.traceField]: traces } }] } },
-        aggs: { d: { terms: { field: o.traceField, size: traces.length, min_doc_count: 2 } } },
+        aggs: { d: { terms: { field: o.traceField, size: traces.length, min_doc_count: 2 }, aggs: {
+          p: { cardinality: { field: o.pathField } }, s: { cardinality: { field: o.statusField } },
+          t0: { min: { field: o.timeField } }, t1: { max: { field: o.timeField } },
+          ...(access || exclude ? { k: { filter: { bool: { filter: access ? [access] : [], must_not: mustNot } } } } : {}),
+        } } },
       });
-      const many = new Set((dup?.aggregations?.d?.buckets || []).map((/** @type {any} */ x) => String(x.key)));
+      const many = new Set();
+      for (const x of dup?.aggregations?.d?.buckets || []) {
+        const kind = traceKind({ n: Number(x.doc_count), kept: access || exclude ? (x.k?.doc_count ?? null) : null, paths: x.p?.value ?? null, statuses: x.s?.value ?? null, first: x.t0?.value ?? null, last: x.t1?.value ?? null });
+        if (kind === 'twin') twinSet.add(String(x.key));
+        else if (kind === 'reused') many.add(String(x.key));
+      }
       const before = traces.length;
       traces = traces.filter((x) => !many.has(x));
       reused += before - traces.length;
+      twins += twinSet.size;
     }
     const messages = [];
     if (traces.length) {
+      const plain = traces.filter((x) => !twinSet.has(x));
+      // ordinary traces: records without a status (app logs); twins: also the record with a status that carries the error
+      /** @type {any} */
+      const who = !twinSet.size
+        ? { bool: { filter: [time, { terms: { [o.traceField]: traces } }, ...errFilters], must_not: [{ exists: { field: o.statusField } }] } }
+        : { bool: { filter: [time, ...errFilters], should: [
+          ...(plain.length ? [{ bool: { filter: [{ terms: { [o.traceField]: plain } }], must_not: [{ exists: { field: o.statusField } }] } }] : []),
+          { bool: { filter: [{ terms: { [o.traceField]: [...twinSet] } }, { exists: { field: o.errorField.replace(/\.keyword$/, '') } }] } },
+        ], minimum_should_match: 1 } };
       const er = await search({
         size: 0,
         // any service unless --error-service: the error is often written by the app behind the one that answered 5xx
-        query: { bool: { filter: [time, { terms: { [o.traceField]: traces } }, ...errFilters], must_not: [{ exists: { field: o.statusField } }] } },
+        query: who,
         aggs: { msg: { terms: { field: o.errorField, size: 50 }, aggs: { first: { min: { field: o.timeField } }, ex: { top_hits: { size: 1, sort: [{ [o.timeField]: 'desc' }], _source: [o.traceField.replace(/\.keyword$/, '')] } } } } },
       });
       /** @type {Map<string, { text: string, count: number, firstSeen: string, trace: string }>} */
@@ -202,17 +271,23 @@ export async function collectErrors(search, o) {
       messages.push(...[...grouped.values()].sort((a, c) => c.count - a.count).slice(0, 8));
     }
     const m0 = String(b.m.buckets[0]?.key || '').toUpperCase();
-    endpoints.push({ method: /^[A-Z]{1,10}$/.test(m0) ? m0 : 'OTHER', path: cleanText(templatePath(String(b.key), { keep: new Set(o.keep ?? []) })), errors5xx: b.doc_count, traces: traces.length, messages });
+    const distinct = b.u && Number.isFinite(b.u.value) ? Number(b.u.value) + (Number(b.nt?.doc_count) || 0) : null;
+    const points = keepPoints((b.tl?.buckets || []).map((/** @type {any} */ x) => [String(x.key_as_string || (Number.isFinite(x.key) ? new Date(x.key).toISOString() : '')), Number(x.doc_count) || 0]));
+    endpoints.push({ method: /^[A-Z]{1,10}$/.test(m0) ? m0 : 'OTHER', path: cleanText(templatePath(String(b.key), { keep: new Set(o.keep ?? []) })),
+      errors5xx: distinct != null && distinct <= b.doc_count ? distinct : b.doc_count, records5xx: b.doc_count, traces: traces.length, messages,
+      ...(points.length ? { timeline: { stepMinutes: step, points } } : {}) });
   }
   if (reused) log(`Error texts: ${reused} trace id(s) seen on more than one request were skipped.`);
+  if (twins) log(`Error texts: ${twins} trace id(s) with two records of one request (same path and status, ≤ ${TWIN_MS / 1000} s apart) read once.`);
   const how = [
     level === 'any' || !o.levelField ? 'any level' : `${o.levelField} = ${level}${level === 'warn' ? ' or worse' : ''}`,
     o.errorService ? `services: ${o.errorService}` : 'any service',
   ].join('; ');
   return {
-    since: `last ${o.hours ?? 24} h`,
-    note: cleanText(`Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${o.hours ?? 24} h; ${how}; trace ids shared by several requests skipped. Digits, UUIDs, e-mails and secret-looking values masked.`),
+    since: `last ${hours} h`,
+    note: cleanText(`Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last ${hours} h; ${how}; trace ids shared by several requests skipped${twins ? '; two records of one request counted once' : ''}. 5xx counted as distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.`),
     fields: { trace: o.traceField, error: o.errorField, ...(o.levelField && level !== 'any' ? { level: o.levelField } : {}) },
+    ...(twins ? { twinTraces: twins } : {}),
     endpoints,
   };
 }
