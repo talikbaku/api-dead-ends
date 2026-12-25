@@ -3,6 +3,7 @@
 
 import { matchOp, pathKnown } from './spec.mjs';
 import { maskWords, specVocabulary } from './words.mjs';
+import { addDur, summarizeDur } from './duration.mjs';
 
 /** @typedef {import('./usage.mjs').UsageRow} UsageRow */
 /** @typedef {import('./spec.mjs').Operation} Operation */
@@ -72,7 +73,8 @@ export function classify(rows, spec, opt = {}) {
   const ERR_SHARE = opt.errorShare ?? 0.01;
   const ERR_MIN = opt.errorMin ?? 10;
   const ERR_COUNT = opt.errorCount ?? null;
-  const ops = spec.ops.map((o) => ({ op: o, calls: 0, status: new Map(), first_seen: '', last_seen: '', rows: 0 }));
+  /** @type {Array<{ op: Operation, calls: number, status: Map<string, number>, first_seen: string, last_seen: string, rows: number, dur5xx: Map<string, number> | null }>} */
+  const ops = spec.ops.map((o) => ({ op: o, calls: 0, status: new Map(), first_seen: '', last_seen: '', rows: 0, dur5xx: null }));
   const byOp = new Map(ops.map((x) => [x.op, x]));
 
   /** @type {Array<UsageRow & { kind: string }>} */
@@ -119,6 +121,7 @@ export function classify(rows, spec, opt = {}) {
       if (r.first_seen && (!x.first_seen || r.first_seen < x.first_seen)) x.first_seen = r.first_seen;
       if (r.last_seen > x.last_seen) x.last_seen = r.last_seen;
       for (const [c, n] of r.status) x.status.set(c, (x.status.get(c) || 0) + n);
+      if (r.dur5xx) x.dur5xx = addDur(x.dur5xx, r.dur5xx);
     }
   }
 
@@ -137,6 +140,7 @@ export function classify(rows, spec, opt = {}) {
       last_seen: x.last_seen,
       status: x.status,
       errors5xx: s5,
+      ...(x.dur5xx ? { dur5xx: x.dur5xx, took5xx: summarizeDur(x.dur5xx) } : {}),
       periodicHint: x.calls === 0 && /report|export|monthly|annual|yearly|close|reconcil|batch|cron|job|sync|upload|import/i.test(x.op.path),
     };
   });
@@ -149,7 +153,7 @@ export function classify(rows, spec, opt = {}) {
     for (const e of endpoints) {
       if (!((e.method === 'PUT' || e.method === 'PATCH') && tw.has(e.path))) { out.push(e); continue; }
       const m = merged.get(e.path);
-      if (!m) { const x = { ...e, method: 'PUT|PATCH', status: new Map(e.status), twin: true }; merged.set(e.path, x); out.push(x); continue; }
+      if (!m) { const x = { ...e, method: 'PUT|PATCH', status: new Map(e.status), ...(e.dur5xx ? { dur5xx: new Map(e.dur5xx) } : {}), twin: true }; merged.set(e.path, x); out.push(x); continue; }
       twinsMerged++;
       m.calls += e.calls;
       m.errors5xx += e.errors5xx;
@@ -158,6 +162,7 @@ export function classify(rows, spec, opt = {}) {
       if (e.first_seen && (!m.first_seen || e.first_seen < m.first_seen)) m.first_seen = e.first_seen;
       if (e.last_seen > m.last_seen) m.last_seen = e.last_seen;
       for (const [c, n] of e.status) m.status.set(c, (m.status.get(c) || 0) + n);
+      if (e.dur5xx) { m.dur5xx = addDur(m.dur5xx, e.dur5xx); m.took5xx = summarizeDur(m.dur5xx); }
     }
     for (const m of merged.values()) {
       m.class = m.calls === 0 ? 'not_seen' : m.calls < RARE ? 'rare' : 'used';
@@ -167,12 +172,19 @@ export function classify(rows, spec, opt = {}) {
     endpoints = out;
   }
 
-  const serverErrors = endpoints
+  // Undocumented endpoints answer 5xx too: they belong in the 5xx lists, marked `undocumented`.
+  for (const x of shadow) {
+    /** @type {any} */ (x).errors5xx = sumStatus(x.status, (c) => c >= 500);
+    if (x.dur5xx) /** @type {any} */ (x).took5xx = summarizeDur(x.dur5xx);
+  }
+  /** @type {any[]} */
+  const with5xx = [...endpoints, ...shadow.filter((x) => /** @type {any} */ (x).errors5xx > 0).map((x) => Object.assign(x, { undocumented: true }))];
+  const serverErrors = with5xx
     .filter((e) => overThreshold(e.errors5xx, e.calls, { errorShare: ERR_SHARE, errorMin: ERR_MIN, errorCount: ERR_COUNT }))
     .sort((a, b) => b.errors5xx / b.calls - a.errors5xx / a.calls);
 
   // 5xx that did not pass the threshold, and endpoints with many client errors (4xx).
-  const errorsBelow = endpoints
+  const errorsBelow = with5xx
     .filter((e) => e.errors5xx > 0 && !serverErrors.includes(e))
     .sort((a, b) => b.errors5xx - a.errors5xx);
   const clientErrors = endpoints

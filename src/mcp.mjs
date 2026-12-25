@@ -274,7 +274,8 @@ async function callTool(name, a = {}) {
     const r = win ? win.windows.all : classify(rows, spec, { ...cOpt, days: a.days });
     const top = Math.min(Math.max(Number(a.top) || 20, 1), 500);
     const share = (/** @type {number} */ x, /** @type {number} */ y) => (y ? Math.round((x / y) * 10000) / 100 : 0);
-    const ep = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, share5xxPct: share(e.errors5xx, e.calls), class: e.class, last_seen: e.last_seen });
+    const ep = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, share5xxPct: share(e.errors5xx, e.calls), class: e.class, last_seen: e.last_seen,
+      ...(e.undocumented ? { undocumented: true } : {}), ...(e.took5xx ? { took5xx: e.took5xx } : {}) });
     return wrap({
       window: r.window, totals: r.totals, thresholds: r.thresholds,
       serverErrors: r.serverErrors.slice(0, top).map(ep),

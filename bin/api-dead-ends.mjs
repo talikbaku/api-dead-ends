@@ -95,6 +95,7 @@ Commands:
 
 Pass --spec to query/convert/fetch too: literal spec segments (oauth2, 2024, …) are then never folded into {id}.
 Field flags: --method-field --path-field --status-field --service-field --time-field --metric --preset --map
+             --duration-field F --duration-unit ns|us|ms|s (Elasticsearch, Kibana, VictoriaLogs: duration buckets)
              --exclude-filter 'message.keyword:"<duplicate message>"' (Elasticsearch: drop records that duplicate a request)
              --access-filter  'message.keyword:"Request"' (keep only access records — check first that every request has one)
 Exit codes: 0 ok · 1 CI check failed (or logging-probe: nothing reached / no marker found) · 2 bad input. Never fails on "not seen" — that needs a human.`;
@@ -121,7 +122,7 @@ try {
     run: { type: 'string' }, rate: { type: 'string' }, timeout: { type: 'string' }, 'max-ops': { type: 'string' }, 'include-writes': { type: 'boolean' }, 'i-understand-this-is-staging': { type: 'boolean' },
     'target-is-staging': { type: 'boolean' }, header: { type: 'string', multiple: true }, 'base-path': { type: 'string' },
     'error-service': { type: 'string' }, 'error-level': { type: 'string' }, 'error-match': { type: 'string' },
-    host: { type: 'string' }, 'host-field': { type: 'string' }, words: { type: 'string' }, twins: { type: 'string' },
+    host: { type: 'string' }, 'host-field': { type: 'string' }, 'duration-field': { type: 'string' }, 'duration-unit': { type: 'string' }, words: { type: 'string' }, twins: { type: 'string' },
     e2e: { type: 'boolean' }, 'e2e-ignore': { type: 'string' }, 'data-only': { type: 'boolean' }, 'include-error-texts': { type: 'boolean' },
   },
   });
@@ -157,6 +158,7 @@ const fields = {
   service: v.service, days: v.days ? Number(v.days) : undefined, index: v.index, metric: v.metric, preset: v.preset, map: v.map,
   methodField: v['method-field'], pathField: v['path-field'], statusField: v['status-field'],
   serviceField: v['service-field'], timeField: v['time-field'], accessFilter: v['access-filter'], excludeFilter: v['exclude-filter'], rawPath: v['raw-path'],
+  durationField: v['duration-field'], durationUnit: v['duration-unit'],
 };
 /** @type {Record<string, { query: (o: any) => string, parse: (t: string, o?: any) => any[] }>} */
 const SOURCES = {
@@ -191,6 +193,8 @@ if (NETWORK_CMD && !process.env.API_DEAD_ENDS_NO_NODE_NOTE) { const n = nodeSecu
     if (!ss.length || ss.length > 50 || ss.some((x) => !/^[A-Za-z0-9._/:@-]{1,128}$/.test(x))) bad('--error-service takes service names separated by commas (letters, digits, . _ / : @ -)');
   }
   if (v['host-field'] !== undefined && !/^[A-Za-z0-9._@-]{1,128}$/.test(String(v['host-field']))) bad('--host-field must be a field name');
+  if (v['duration-field'] !== undefined && !/^[A-Za-z0-9._@-]{1,128}$/.test(String(v['duration-field']))) bad('--duration-field must be a field name');
+  if (v['duration-unit'] !== undefined && !['ns', 'us', 'ms', 's'].includes(String(v['duration-unit']))) bad('--duration-unit must be ns, us, ms or s');
   if (v['data-only'] && cmd0 === 'report' && !v.json && !v.out) bad('--data-only needs --json (print to stdout) or --out DIR (writes report.agent.json)');
 }
 if (v.version) { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); process.exit(0); }
@@ -221,6 +225,9 @@ Kibana's Dev Tools proxy with your session (needs Playwright). Nothing is saved 
   --exclude-filter Q drop records that duplicate a request, e.g. 'message.keyword:"<the duplicate message>"'
   --errors F         also save error texts behind the top 5xx endpoints (same traces, last --error-hours 24; IDs masked)
   --error-service S  only error texts from these services   --error-level any   no level filter
+  --duration-field F request duration field (numeric; detected by default: event.duration, transaction.duration.us,
+                     request_time, latencies.request, duration_ms, duration, latency, …) → columns dur and dur5xx
+  --duration-unit U  ns, us, ms or s (default: from the field name, or guessed from the median and printed)
 api-dead-ends fetch victorialogs --url http://<victoria-logs>:9428 [--service S] [--days 7] [--daily|--hourly] [--errors errors.json] [-o usage.csv]
 Reads VictoriaLogs over its HTTP API (LogsQL, read-only). Method/path/status/trace fields are detected from the data
 (Kong, APISIX, nginx, Envoy, OpenTelemetry names); override with --method-field / --path-field / --status-field.
@@ -230,7 +237,9 @@ Reads VictoriaLogs over its HTTP API (LogsQL, read-only). Method/path/status/tra
   --error-service S  only error texts from these services (comma-separated)   --error-level any   no level/error-text filter
   --error-match RE   error-text pattern used when the logs have no level field
   --host H           keep only these hosts (comma-separated)   --host-field F   host field name (detected by default)
-  --max-rows N       groups per day (default 50000); more → a warning, only the biggest kept`,
+  --max-rows N       groups per day (default 50000); more → a warning, only the biggest kept
+  --duration-field F / --duration-unit U   request duration buckets, as for fetch kibana (fetch elasticsearch: field only
+                     when given, default unit ms)`,
   report: `api-dead-ends report --usage usage.csv --spec <openapi.json|yaml> [--days N] [--out DIR] [--json]
 Writes report.md, report.json and report.html (with --out), or prints Markdown / JSON.
   --days N          window length when the data has no dates     --rare N         fewer calls = rare (default 100)

@@ -62,7 +62,7 @@ export function computeWindows(rows, spec, opt = {}) {
     const before = classify([...acc.values()], spec, { ...opt, days: total - Number(n) });
     for (const e of w.serverErrors) {
       if (spikes.some((x) => x.method === e.method && x.path === e.path)) continue;
-      const b = before.endpoints.find((x) => x.method === e.method && x.path === e.path);
+      const b = /** @type {any[]} */ ([...before.endpoints, ...before.shadow]).find((x) => x.method === e.method && x.path === e.path);
       const share = e.errors5xx / e.calls;
       const beforeShare = b && b.calls ? b.errors5xx / b.calls : 0;
       if (share < 3 * beforeShare) continue;

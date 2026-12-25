@@ -7,6 +7,7 @@
 
 import { loadPlaywright, PLAYWRIGHT_HINT } from '../probe.mjs';
 import { collect } from './elasticsearch.mjs';
+import { DURATION_CANDIDATES, pickDuration, guessUnit, isUnit } from '../duration.mjs';
 import { collectErrors, pickErrorFields, pickLevelField, checkDoubleRecords, ERROR_FIELD_CANDIDATES } from './errortexts.mjs';
 
 const HDR = { 'kbn-xsrf': 'true', 'content-type': 'application/json', 'x-elastic-internal-origin': 'Kibana' };
@@ -19,7 +20,7 @@ const CANDIDATES = {
 /**
  * @param {{ url: string, service: string, days?: number, daily?: boolean, hourly?: boolean, errors?: boolean, errorHours?: number, traceField?: string, errorField?: string, dataView?: string, loginTimeoutMin?: number,
  *   methodField?: string, pathField?: string, statusField?: string, serviceField?: string, excludeFilter?: string, accessFilter?: string,
- *   keep?: string[], log?: (s: string) => void, errorService?: string, errorLevel?: string }} o
+ *   keep?: string[], log?: (s: string) => void, errorService?: string, errorLevel?: string, durationField?: string, durationUnit?: string }} o
  */
 export async function fetchKibana(o) {
   const pw = await loadPlaywright();
@@ -54,6 +55,7 @@ export async function fetchKibana(o) {
     const timeField = dv.data_view.timeFieldName || '@timestamp';
     const fields = Object.values(dv.data_view.fields || {});
     const agg = new Set(fields.filter((/** @type {any} */ f) => f.aggregatable).map((/** @type {any} */ f) => f.name));
+    const numeric = new Set(fields.filter((/** @type {any} */ f) => f.aggregatable && f.type === 'number').map((/** @type {any} */ f) => f.name));
     log(`Logged in. Data view: ${index} (${fields.length} fields).`);
     const search = async (/** @type {any} */ body) => {
       const url = `${base}/api/console/proxy?path=${encodeURIComponent(`${index}/_search`)}&method=POST`;
@@ -65,6 +67,9 @@ export async function fetchKibana(o) {
     // Pick fields that this service actually fills (counts only, no documents).
     const svcField = o.serviceField || 'service.name';
     const cand = [...new Set([...Object.values(CANDIDATES).flat(), ...ERROR_FIELD_CANDIDATES])].filter((n) => agg.has(n) || agg.has(`${n}.keyword`));
+    // numeric duration fields only (a text field like nginx "0.1, 0.2" for several upstreams is skipped)
+    const durCand = o.durationField ? [] : DURATION_CANDIDATES.map(([n]) => n).filter((n) => numeric.has(n));
+    cand.push(...durCand);
     const probe = await search({ size: 0, query: { bool: { filter: [{ match_phrase: { [svcField]: o.service } }, { range: { [timeField]: { gte: `now-${o.days ?? 15}d` } } }] } },
       aggs: { has: { filters: { filters: Object.fromEntries(cand.map((n) => [n, { exists: { field: n } }])) } } } });
     const cnt = new Map(Object.entries(probe.aggregations.has.buckets).map(([n, b]) => [n, /** @type {any} */ (b).doc_count]));
@@ -72,7 +77,8 @@ export async function fetchKibana(o) {
       || CANDIDATES[k].map((n) => [agg.has(n) ? n : `${n}.keyword`, cnt.get(n) ?? 0]).filter(([n, c]) => agg.has(String(n)) && Number(c) > 0).sort((a, b) => Number(b[1]) - Number(a[1]))[0]?.[0];
     const F = { methodField: pick('method', o.methodField), pathField: pick('path', o.pathField), statusField: pick('status', o.statusField) };
     if (!F.pathField) throw new Error(`no path field found for service "${o.service}" — pass --path-field`);
-    log(`Fields: ${F.methodField} · ${F.pathField} · ${F.statusField}`);
+    const dur = await pickKibanaDuration(search, { o, cnt, numeric, svcField, timeField });
+    log(`Fields: ${F.methodField} · ${F.pathField} · ${F.statusField}${dur ? ` · duration ${dur.field} in ${dur.unit}${dur.guessed ? ' (unit guessed from the values; --duration-unit to change)' : ''}` : ' · no duration field (--duration-field to set one)'}`);
     // Two records per failed request? (counts only; never stops the export)
     /** @type {any} */
     let doubleRecords = null;
@@ -83,7 +89,8 @@ export async function fetchKibana(o) {
         if (doubleRecords.warning) log(doubleRecords.warning);
       } catch { /* optional */ }
     }
-    const res = await collect(search, { ...o, ...F, serviceField: svcField, timeField, days: o.days ?? 15, onProgress: log, rawPath: /http\.route/.test(String(F.pathField)) });
+    const res = await collect(search, { ...o, ...F, serviceField: svcField, timeField, days: o.days ?? 15, onProgress: log, rawPath: /http\.route/.test(String(F.pathField)),
+      ...(dur ? { durationField: dur.field, durationUnit: dur.unit } : {}) });
     /** @type {any} */
     let errors = null;
     if (o.errors) try {
@@ -111,4 +118,28 @@ export async function fetchKibana(o) {
   } finally {
     await browser.close();
   }
+}
+
+/**
+ * The duration field and its unit: --duration-field / --duration-unit, or the most filled numeric candidate.
+ * A name without a unit (duration, latency, …) gets one from its median (one percentiles query, counts only).
+ * @param {(body: any) => Promise<any>} search
+ * @param {{ o: { service: string, durationField?: string, durationUnit?: string }, cnt: Map<string, number>, numeric: Set<string>, svcField: string, timeField: string }} x
+ * @returns {Promise<{ field: string, unit: 'ns'|'us'|'ms'|'s', guessed: boolean } | null>}
+ */
+export async function pickKibanaDuration(search, x) {
+  const { o } = x;
+  if (o.durationField && !x.numeric.has(o.durationField)) throw new Error(`--duration-field ${o.durationField} is not a numeric field of this data view`);
+  const p = pickDuration(new Map([...x.cnt].filter(([n]) => x.numeric.has(n))), { field: o.durationField, unit: o.durationUnit });
+  if (!p) return null;
+  if (p.unit) return { field: p.field, unit: p.unit, guessed: false };
+  let median = null;
+  try {
+    const r = await search({ size: 0, query: { bool: { filter: [{ match_phrase: { [x.svcField]: o.service } }, { range: { [x.timeField]: { gte: 'now-1d' } } }, { exists: { field: p.field } }] } },
+      aggs: { p: { percentiles: { field: p.field, percents: [50] } } } });
+    const v = r?.aggregations?.p?.values;
+    median = v ? Number(v['50.0'] ?? v['50'] ?? Object.values(v)[0]) : null;
+  } catch { /* fall back to ms */ }
+  const unit = guessUnit(median);
+  return { field: p.field, unit: isUnit(unit) ? unit : 'ms', guessed: true };
 }

@@ -6,14 +6,16 @@ import { RISKY, ruleText, overByCount } from './classify.mjs';
 import { hourLabel, rps } from './changes.mjs';
 import { UNSAFE } from './textsafe.mjs';
 import { e2eToMarkdown } from './e2e.mjs';
+import { formatDur, tookText } from './duration.mjs';
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
  * @param {{ spikes?: any[], toolVersion?: string, duplicates?: any, probe?: any, changes?: any, errors?: any, e2e?: any, excludedToday?: string|null, folded?: any[] }} [extra]
  */
 export function toJson(r, extra = {}) {
-  const fix = (/** @type {any} */ x) => ({ ...x, status: Object.fromEntries(x.status) });
-  const brief = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx });
+  const durObj = (/** @type {any} */ m) => Object.fromEntries(formatDur(m).split('|').filter(Boolean).map((kv) => { const i = kv.lastIndexOf(':'); return [kv.slice(0, i), Number(kv.slice(i + 1))]; }));
+  const fix = (/** @type {any} */ x) => ({ ...x, status: Object.fromEntries(x.status), ...(x.dur ? { dur: durObj(x.dur) } : {}), ...(x.dur5xx ? { dur5xx: durObj(x.dur5xx) } : {}) });
+  const brief = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, ...(e.undocumented ? { undocumented: true } : {}), ...(e.took5xx ? { took5xx: e.took5xx } : {}) });
   return JSON.stringify(
     {
       schemaVersion: 2,
@@ -69,6 +71,8 @@ export function toMarkdown(r, opt = {}) {
   if (opt.excludedToday) L.push(`> **Today (${txt(opt.excludedToday)}) is not counted**: it is a partial day. Pass \`--include-today\` to count it.`, '');
   const below5 = r.errorsBelow.reduce((a, e) => a + e.errors5xx, 0);
   L.push(`- **${pl(t.serverErrors, 'endpoint')} with server errors** (${ruleText(th)})${t.serverErrorsBelowThreshold ? ` — **and ${n(below5)} more 5xx on ${pl(t.serverErrorsBelowThreshold, 'endpoint')} below that threshold**` : ''}.`);
+  const slow = [...r.serverErrors, ...r.errorsBelow].filter((e) => /** @type {any} */ (e).took5xx?.timeout);
+  if (slow.length) L.push(`- **5xx that look like a timeout** on ${slow.slice(0, 3).map((e) => `${txt(e.method)} ${code(e.path)} (${/** @type {any} */ (e).took5xx.top})`).join(', ')}${slow.length > 3 ? ` and ${slow.length - 3} more` : ''}: at least 80% of their 5xx took about the same time.`);
   if ((opt.spikes || []).length) L.push(`- **${pl(opt.spikes.length, 'recent spike')}**: 5xx over the threshold in the last days and ≥ 3× the days before.`);
   if (t.clientErrors) L.push(`- **${pl(t.clientErrors, 'endpoint')} with many client errors** (4xx other than 401/404 ≥ 10%).`);
   L.push(`- **${pl(t.shadow, 'undocumented endpoint')}** called (not in the spec)${r.shadow.some((x) => RISKY.test(x.path)) ? ' — **includes debug/admin paths**' : ''}${t.ambiguous ? `; plus ${t.ambiguous} path${t.ambiguous === 1 ? '' : 's'} that may be separate routes (see the hint below)` : ''}.`);
@@ -121,11 +125,13 @@ export function toMarkdown(r, opt = {}) {
   if (sp.length) sec('Recent spikes', ['Method', 'Path', 'Window', '5xx', 'Share', 'Days before'],
     sp.map((x) => [x.method, code(x.path), `last ${pl(x.window, 'day')}`, n(x.errors5xx), pct(x.errors5xx, x.calls), `${(x.wholeShare * 100).toFixed(2)}%`]),
     'Over the threshold in a recent window and at least 3× the 5xx share of the days before it. Look at what changed.');
-  sec('Server errors', ['Method', 'Path', 'Calls', '5xx', 'Share', 'Statuses'],
-    r.serverErrors.map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), `${pct(e.errors5xx, e.calls)}${overByCount(e.errors5xx, e.calls, th) ? ' (over by count)' : ''}`, st(e.status)]),
+  const took = (/** @type {any} */ e) => txt(tookText(e.took5xx));
+  const undoc = (/** @type {any} */ e) => (e.undocumented ? 'not in the spec' : '');
+  sec('Server errors', ['Method', 'Path', 'Calls', '5xx', 'Share', '5xx took', 'Statuses', 'Note'],
+    r.serverErrors.map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), `${pct(e.errors5xx, e.calls)}${overByCount(e.errors5xx, e.calls, th) ? ' (over by count)' : ''}`, took(e), st(e.status), undoc(e)]),
     `Rule: ${ruleText(th)} (change with \`--error-share\`, \`--error-min\`, \`--error-count\`).`);
-  if (r.errorsBelow.length) sec('Other endpoints with 5xx (below the threshold)', ['Method', 'Path', 'Calls', '5xx', 'Share'],
-    r.errorsBelow.slice(0, TOP).map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), pct(e.errors5xx, e.calls)]));
+  if (r.errorsBelow.length) sec('Other endpoints with 5xx (below the threshold)', ['Method', 'Path', 'Calls', '5xx', 'Share', '5xx took', 'Note'],
+    r.errorsBelow.slice(0, TOP).map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), pct(e.errors5xx, e.calls), took(e), undoc(e)]));
   // Per-day numbers (the text behind the HTML sparklines) for endpoints with 5xx and recent spikes.
   const pd = /** @type {any} */ (r).perDay;
   if (pd?.days?.length) {
@@ -221,7 +227,7 @@ export function toTerminal(r, opt = {}) {
   const sp = opt.spikes || [];
   sec(c.r, `▲ Recent spikes: ${sp.length}`, sp.map((x) => row(x.method, x.path, `${(x.share * 100).toFixed(1)}% 5xx in the last ${x.window} day${x.window === 1 ? '' : 's'} (before: ${(x.wholeShare * 100).toFixed(1)}%)`)), sp.length);
   sec(c.r, `✖ Server errors: ${t.serverErrors}${t.serverErrorsBelowThreshold ? ` (+${t.serverErrorsBelowThreshold} below threshold)` : ''}`,
-    r.serverErrors.map((e) => row(e.method, e.path, `${n(e.errors5xx)} × 5xx  ${((e.errors5xx / e.calls) * 100).toFixed(1)}%`)), t.serverErrors);
+    r.serverErrors.map((e) => row(e.method, e.path, `${n(e.errors5xx)} × 5xx  ${((e.errors5xx / e.calls) * 100).toFixed(1)}%${/** @type {any} */ (e).undocumented ? '  (not in the spec)' : ''}${/** @type {any} */ (e).took5xx?.timeout ? `  took ${/** @type {any} */ (e).took5xx.top}: looks like a timeout` : ''}`)), t.serverErrors);
   sec(c.y, `! Undocumented (called, not in spec): ${t.shadow}`, r.shadow.map((s) => row(s.method, s.path, `${n(s.calls)} calls`)), t.shadow);
   const ns = r.endpoints.filter((e) => e.class === 'not_seen');
   sec(c.c, `○ Not called in ${r.window.days ?? '?'} days: ${t.not_seen}  ${c.d}(a hint, not a verdict)${c.x}`,

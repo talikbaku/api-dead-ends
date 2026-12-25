@@ -83,7 +83,8 @@ export function envelope(tool, data, opt = {}) {
  * @param {{ includeErrorTexts?: boolean }} [opt]
  */
 export function dataOnlyReport(r, extra = {}, opt = {}) {
-  const brief = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, class: e.class, status: e.status });
+  const brief = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, class: e.class, status: e.status,
+    ...(e.undocumented ? { undocumented: true } : {}), ...(e.took5xx ? { took5xx: e.took5xx } : {}) });
   const data = {
     api: { version: ident(r.api?.version), base: r.api?.base },
     window: { ...r.window, excludedToday: extra.excludedToday ?? null },

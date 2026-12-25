@@ -7,6 +7,7 @@
 //   hide — (default for agents: MCP, UTCP) every word that is not in the spec's vocabulary, after the first segment, becomes {word}.
 // Applied at report time only: usage.csv stays raw.
 
+import { addDur } from './duration.mjs';
 import { matchOp } from './spec.mjs';
 import { isNoiseCandidate } from './classify.mjs';
 
@@ -117,11 +118,13 @@ export function foldWords(rows, spec, opt = {}) {
     }
     const key = `${r.method} ${path} ${r.day || ''} ${r.hour || ''}`;
     const o = acc.get(key);
-    if (!o) { acc.set(key, { ...r, path, status: new Map(r.status || []) }); return; }
+    if (!o) { acc.set(key, { ...r, path, status: new Map(r.status || []), ...(r.dur ? { dur: new Map(r.dur) } : {}), ...(r.dur5xx ? { dur5xx: new Map(r.dur5xx) } : {}) }); return; }
     o.calls += r.calls;
     if (r.first_seen && (!o.first_seen || r.first_seen < o.first_seen)) o.first_seen = r.first_seen;
     if (r.last_seen && r.last_seen > o.last_seen) o.last_seen = r.last_seen;
     for (const [c, n] of r.status || []) o.status.set(c, (o.status.get(c) || 0) + n);
+    if (r.dur) o.dur = addDur(o.dur, r.dur);
+    if (r.dur5xx) o.dur5xx = addDur(o.dur5xx, r.dur5xx);
   });
   const folded = [...pats.values()].map((p) => ({ method: p.method, pattern: p.pattern, values: p.paths.size, calls: p.calls }))
     .sort((a, b) => b.calls - a.calls || a.pattern.localeCompare(b.pattern));

@@ -3,6 +3,8 @@
 // Verified on a real production cluster through Kibana:
 // a full 15-day query hits the proxy timeout; 3-hour windows take 3-10 s each.
 
+import { esRanges, isUnit } from '../duration.mjs';
+
 /** Painless: the same templating as src/template.mjs (simplified: numbers, IDs with digits ≥ 6 chars, '@'). */
 export const NORMALIZE_PAINLESS = `
   def d = doc[params.f];
@@ -45,6 +47,8 @@ export const NORMALIZE_PAINLESS = `
  * @property {object} [after]         after_key for the next page
  * @property {number} [size]
  * @property {string[]} [keep]      literal spec segments that must not be folded (see literalSegments)
+ * @property {string} [durationField] numeric request duration field: adds bucket counts (all requests, 5xx only)
+ * @property {string} [durationUnit]  ns, us, ms (default) or s
  */
 
 /** @param {EsOptions} o */
@@ -91,6 +95,10 @@ export function buildQuery(o = {}) {
           first_seen: { min: { field: f.time } },
           last_seen: { max: { field: f.time } },
           status: { terms: { field: f.status, size: 20 } },
+          ...(o.durationField ? (() => {
+            const ranges = esRanges(isUnit(o.durationUnit) ? o.durationUnit : 'ms');
+            return { dur: { range: { field: o.durationField, ranges } }, dur5: { filter: { range: { [f.status]: { gte: 500 } } }, aggs: { r: { range: { field: o.durationField, ranges } } } } };
+          })() : {}),
         },
       },
     },
@@ -128,10 +136,17 @@ export function parse(text) {
         first_seen: b.first_seen?.value_as_string || '',
         last_seen: b.last_seen?.value_as_string || '',
         status: (b.status?.buckets || []).map((/** @type {any} */ s) => `${s.key}:${s.doc_count}`).join('|'),
+        ...(b.dur ? { dur: rangeBuckets(b.dur.buckets), dur5xx: rangeBuckets(b.dur5?.r?.buckets) } : {}),
       });
     }
   }
   return out;
+}
+
+/** Range-aggregation buckets (keyed or as a list) → "key:count|…". @param {any} b */
+function rangeBuckets(b) {
+  const list = Array.isArray(b) ? b : b && typeof b === 'object' ? Object.entries(b).map(([key, x]) => ({ ...(/** @type {any} */ (x)), key })) : [];
+  return list.filter((x) => x && x.doc_count > 0).map((x) => `${x.key}:${x.doc_count}`).join('|');
 }
 
 /** @param {string} text */

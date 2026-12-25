@@ -6,6 +6,7 @@
 
 import { maskText, goodTraceId, traceKind, keepPoints, timelineStep, doubleRecordWarning, TWIN_MS } from './errortexts.mjs';
 import { templatePath } from '../template.mjs';
+import { DUR_KEYS, pickDuration, guessUnit, vlBuckets } from '../duration.mjs';
 import { cleanText } from '../usage.mjs';
 import { UNSAFE } from '../textsafe.mjs';
 
@@ -91,7 +92,7 @@ export function baseFilter(o) {
  * @typedef {{ service?: string, serviceField?: string, accessFilter?: string, excludeFilter?: string, days?: number,
  *   daily?: boolean, hourly?: boolean, methodField?: string, pathField?: string, statusField?: string, traceField?: string,
  *   errorField?: string, errors?: boolean, errorHours?: number, maxRows?: number, now?: number, keep?: Iterable<string>, log?: (s: string) => void,
- *   errorService?: string, errorLevel?: string, errorMatch?: string, host?: string, hostField?: string }} VlOptions
+ *   errorService?: string, errorLevel?: string, errorMatch?: string, host?: string, hostField?: string, durationField?: string, durationUnit?: string }} VlOptions
  */
 
 /** @param {VlRequest} request @param {VlOptions} o */
@@ -115,7 +116,22 @@ export async function fetchVictoriaLogs(request, o) {
     const names = plain([...hits.keys()].filter((n) => !n.startsWith('_')).slice(0, 40).join(', ')).slice(0, 600);
     throw new Error(`VictoriaLogs: could not find the ${!F.methodField ? 'method' : !F.pathField ? 'path' : 'status'} field. Fields seen: ${names}. Pass --method-field / --path-field / --status-field.`);
   }
-  log(plain(`Fields: method=${F.methodField} path=${F.pathField} status=${F.statusField}${F.traceField ? ` trace=${F.traceField}` : ''}${F.hostField ? ` host=${F.hostField}` : ''}`));
+  // request duration (optional): a named field, or the most filled candidate; unit from the name or the median
+  /** @type {{ field: string, unit: 'ns'|'us'|'ms'|'s', guessed: boolean } | null} */
+  let dur = null;
+  const dp = pickDuration(hits, { field: o.durationField, unit: o.durationUnit });
+  if (dp) {
+    let unit = dp.unit, guessed = false;
+    if (!unit) {
+      guessed = true;
+      try {
+        const j = parseLines(await request('/select/logsql/query', { query: `${base} ${fq(dp.field)}:* | stats quantile(0.5, ${fq(dp.field)}) p50`, start: iso(now - 864e5), end: iso(now) }))[0];
+        unit = guessUnit(j ? Number(j.p50) : null);
+      } catch { unit = 'ms'; }
+    }
+    dur = { field: dp.field, unit: unit || 'ms', guessed };
+  }
+  log(plain(`Fields: method=${F.methodField} path=${F.pathField} status=${F.statusField}${F.traceField ? ` trace=${F.traceField}` : ''}${F.hostField ? ` host=${F.hostField}` : ''}${dur ? ` duration=${dur.field} (${dur.unit}${dur.guessed ? ', guessed from the values; --duration-unit to change' : ''})` : ''}`));
 
   // 1b. one API or several? Gateways log every host they serve; mixing them makes other APIs look undocumented.
   if (o.host) {
@@ -157,7 +173,8 @@ export async function fetchVictoriaLogs(request, o) {
   const start0 = Math.floor((now - days * dayMs) / dayMs) * dayMs;
   for (let t = start0; t < now; t += dayMs) {
     const end = Math.min(t + dayMs, now);
-    const q = `${base} ${m}:* ${p}:* ${s}:* | ${foldPipes(F.pathField)} | stats by (${bucket}${m}, ${p}, ${s}) count() calls, min(_time) first_seen, max(_time) last_seen | sort by (calls desc) | limit ${maxRows + 1}`;
+    const durStats = dur ? `, ${vlBuckets(fq(dur.field), dur.unit)}` : '';
+    const q = `${base} ${m}:* ${p}:* ${s}:* | ${foldPipes(F.pathField)} | stats by (${bucket}${m}, ${p}, ${s}) count() calls, min(_time) first_seen, max(_time) last_seen${durStats} | sort by (calls desc) | limit ${maxRows + 1}`;
     const body = await request('/select/logsql/query', { query: q, start: iso(t), end: iso(end) });
     const got = parseLines(body);
     if (got.length > maxRows) { truncated.push(iso(t).slice(0, 10)); got.length = maxRows; }
@@ -171,6 +188,10 @@ export async function fetchVictoriaLogs(request, o) {
         method: String(j[F.methodField] || ''), path: String(path), calls,
         first_seen: String(j.first_seen || time), last_seen: String(j.last_seen || time),
         status: /^\d{3}$/.test(st) ? `${st}:${calls}` : '',
+        ...(dur ? (() => {
+          const d = DUR_KEYS.map((k, i) => [k, Number(j[`d${i}`]) || 0]).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${k}:${n}`).join('|');
+          return { dur: d, ...(/^5\d\d$/.test(st) ? { dur5xx: d } : {}) };
+        })() : {}),
         ...((o.daily || o.hourly) ? { day: (time || iso(t)).slice(0, 10) } : {}),
         ...(o.hourly && time ? { hour: time.slice(0, 13) } : {}),
       });
@@ -194,7 +215,7 @@ export async function fetchVictoriaLogs(request, o) {
     }
   }
   if (errors && doubleRecords?.doubled) errors.doubleRecords = (({ warning, ...x }) => x)(doubleRecords); // eslint-disable-line no-unused-vars
-  return { rows, truncated, fields: F, errors, doubleRecords };
+  return { rows, truncated, fields: F, errors, doubleRecords, ...(dur ? { duration: dur } : {}) };
 }
 
 /**

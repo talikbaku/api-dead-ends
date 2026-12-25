@@ -2,12 +2,15 @@
 // Usage table — the common input for all sources.
 // Row: { method, path, calls, first_seen?, last_seen?, status: Map<code, count> }
 // CSV: method,path,calls,first_seen,last_seen,status   (status = "200:10|500:2")
+// Optional columns: day, hour, and dur / dur5xx (request duration buckets, see duration.mjs) — always last.
 
 import { stripUnsafe } from './textsafe.mjs';
 import { templatePath } from './template.mjs';
+import { addDur, formatDur } from './duration.mjs';
 
 /**
- * @typedef {{ method: string, path: string, calls: number, first_seen: string, last_seen: string, status: Map<string, number>, day?: string, hour?: string }} UsageRow
+ * @typedef {{ method: string, path: string, calls: number, first_seen: string, last_seen: string, status: Map<string, number>, day?: string, hour?: string,
+ *   dur?: Map<string, number> | null, dur5xx?: Map<string, number> | null }} UsageRow
  */
 
 /** @param {string} s */
@@ -32,7 +35,7 @@ export function formatStatus(m) {
 /**
  * Add a row to the map, merging by method+path (after path templating).
  * @param {Map<string, UsageRow>} acc
- * @param {{ method?: string, path: string, calls: number|string, first_seen?: string, last_seen?: string, status?: string|Map<string, number> }} r
+ * @param {{ method?: string, path: string, calls: number|string, first_seen?: string, last_seen?: string, status?: string|Map<string, number>, dur?: unknown, dur5xx?: unknown }} r
  * @param {{ template?: boolean, keep?: Set<string>, daily?: boolean, hourly?: boolean, dayFromTime?: boolean }} [opt]
  */
 export function addRow(acc, r, opt = {}) {
@@ -58,6 +61,9 @@ export function addRow(acc, r, opt = {}) {
     : r.status && typeof r.status === 'object' ? new Map(Object.entries(r.status).map(([k, x]) => [k, Number(x)]))
     : parseStatus(String(r.status || ''));
   for (const [c, n] of st) if (/^([1-5]\d\d|[1-5]xx)$/i.test(c) && Number.isFinite(n)) o.status.set(c, (o.status.get(c) || 0) + n);
+  // request duration buckets (optional): copied, never shared between rows
+  if (r.dur != null && r.dur !== '') { const d = addDur(o.dur ? o.dur : null, r.dur); if (d) o.dur = d; }
+  if (r.dur5xx != null && r.dur5xx !== '') { const d = addDur(o.dur5xx ? o.dur5xx : null, r.dur5xx); if (d) o.dur5xx = d; }
   acc.set(key, o);
   return acc;
 }
@@ -131,13 +137,15 @@ function isoOrEmpty(v) {
 export function toCsv(rows) {
   const daily = rows.some((r) => r.day);
   const hourly = rows.some((r) => r.hour);
-  const cols = ['method', 'path', 'calls', 'first_seen', 'last_seen', 'status', ...(daily ? ['day'] : []), ...(hourly ? ['hour'] : [])];
+  const dur = rows.some((r) => r.dur?.size || r.dur5xx?.size);
+  const cols = ['method', 'path', 'calls', 'first_seen', 'last_seen', 'status', ...(daily ? ['day'] : []), ...(hourly ? ['hour'] : []), ...(dur ? ['dur', 'dur5xx'] : [])];
   const q = (/** @type {unknown} */ v) => {
     let s = String(v ?? '');
     if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // spreadsheet formula injection
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines = rows.map((r) => [r.method, r.path, r.calls, r.first_seen, r.last_seen, formatStatus(r.status), ...(daily ? [r.day || ''] : []), ...(hourly ? [r.hour || ''] : [])].map(q).join(','));
+  const lines = rows.map((r) => [r.method, r.path, r.calls, r.first_seen, r.last_seen, formatStatus(r.status), ...(daily ? [r.day || ''] : []), ...(hourly ? [r.hour || ''] : []),
+    ...(dur ? [formatDur(r.dur), formatDur(r.dur5xx)] : [])].map(q).join(','));
   return [cols.join(','), ...lines].join('\n') + '\n';
 }
 

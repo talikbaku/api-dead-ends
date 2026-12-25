@@ -234,3 +234,127 @@ test('cli report --error-count: validated, applied', () => {
   assert.equal(cli('report', '--usage', join(dir, 'u.csv'), '--spec', join(dir, 'spec.json'), '--error-count', 'x').status, 2);
   assert.match(cli('report', '--help').stdout, /--error-count N/);
 });
+
+// ---------- 3. request duration ----------
+
+import { parseDur, formatDur, summarizeDur, tookText, esRanges, vlBuckets, guessUnit, pickDuration, bucketOf } from '../src/duration.mjs';
+import { parseUsage, toCsv } from '../src/usage.mjs';
+import { buildQuery, parse as esParse } from '../src/adapters/elasticsearch.mjs';
+import { pickKibanaDuration } from '../src/adapters/kibana.mjs';
+import { computeWindows } from '../src/windows.mjs';
+
+test('duration buckets: strict parsing, additive, summary with a timeout hint', () => {
+  assert.equal(formatDur(parseDur('30:4|0.1:120|bogus:9|2:-1|5:1.5|inf:2')), '0.1:120|30:4|inf:2');
+  assert.equal(parseDur('nothing'), null);
+  assert.deepEqual([bucketOf(0.05), bucketOf(0.1), bucketOf(14.9), bucketOf(75)], ['0.1', '0.5', '20', 'inf']);
+  const t = summarizeDur(parseDur('20:46|30:2|1:2'));
+  assert.equal(t.timeout, true);
+  assert.equal(t.top, '10–20 s');
+  assert.equal(tookText(t), '10–20 s — looks like a timeout (92% in 10–20 s)');
+  const fast = summarizeDur(parseDur('0.1:50|0.5:40|2:10'));
+  assert.equal(fast.timeout, false);
+  assert.equal(fast.range, '0–0.5 s');
+  assert.equal(summarizeDur(parseDur('2:9|5:1')).timeout, false, 'one bucket under 5 s is not a timeout');
+  assert.deepEqual(esRanges('ms').at(-1), { key: 'inf', from: 60000 });
+  assert.deepEqual(esRanges('s')[0], { key: '0.1', to: 0.1 });
+  assert.match(vlBuckets('request_time', 's'), /^count\(\) if \(request_time:<0\.1\) d0, count\(\) if \(request_time:>=0\.1 request_time:<0\.5\) d1/);
+  assert.match(vlBuckets('d', 'ns'), /d:>=100000000 d:<500000000/);
+  assert.deepEqual([guessUnit(0.2), guessUnit(180), guessUnit(250000), guessUnit(3e8), guessUnit(null)], ['s', 'ms', 'us', 'ns', 'ms']);
+  assert.deepEqual(pickDuration(new Map([['duration_ms', 5], ['event.duration', 50]])), { field: 'event.duration', unit: 'ns' });
+  assert.deepEqual(pickDuration(new Map([['latency', 5]])), { field: 'latency', unit: null });
+  assert.deepEqual(pickDuration(new Map(), { field: 'took', unit: 's' }), { field: 'took', unit: 's' });
+  assert.equal(pickDuration(new Map([['status', 9]])), null);
+});
+
+test('usage CSV: dur / dur5xx columns round-trip, add up, and stay optional', () => {
+  const csv = 'method,path,calls,first_seen,last_seen,status,day,dur,dur5xx\n'
+    + 'GET,/api/orders,100,,,200:95|504:5,2026-03-01,0.1:90|20:5|30:5,20:5\n'
+    + 'GET,/api/orders,50,,,200:50,2026-03-02,0.5:50,\n';
+  const rows = parseUsage(csv, { daily: true });
+  assert.equal(formatDur(rows[0].dur), '0.1:90|20:5|30:5');
+  const merged = parseUsage(csv);
+  assert.equal(formatDur(merged[0].dur), '0.1:90|0.5:50|20:5|30:5');
+  assert.equal(formatDur(merged[0].dur5xx), '20:5');
+  const out = toCsv(rows);
+  assert.match(out.split('\n')[0], /,day,dur,dur5xx$/, 'new columns always last');
+  assert.equal(toCsv(parseUsage('method,path,calls,status\nGET,/a,3,200:3\n')).split('\n')[0], 'method,path,calls,first_seen,last_seen,status', 'no dur columns without durations');
+  // a reader that knows only the old columns still gets every old value
+  const head = out.split('\n')[0].split(',');
+  assert.deepEqual(head.slice(0, 6), ['method', 'path', 'calls', 'first_seen', 'last_seen', 'status']);
+});
+
+test('report: "5xx took" through daily windows, json, md, html and the agent envelope', () => {
+  const days = ['2026-03-01', '2026-03-02', '2026-03-03'];
+  const rows = days.flatMap((day) => [
+    { method: 'POST', path: '/api/orders', calls: 1000, first_seen: '', last_seen: '', status: new Map([['201', 960], ['504', 40]]), day, dur: parseDur('0.5:960|20:38|30:2'), dur5xx: parseDur('20:38|30:2') },
+    { method: 'GET', path: '/api/cart', calls: 500, first_seen: '', last_seen: '', status: new Map([['200', 500]]), day, dur: parseDur('0.1:500') },
+  ]);
+  const win = computeWindows(rows, SHOP, { now: Date.parse('2026-03-20') });
+  const r = win.windows.all;
+  const e = r.serverErrors[0];
+  assert.equal(e.took5xx.timeout, true);
+  assert.equal(e.took5xx.n, 120);
+  const j = JSON.parse(toJson(r));
+  assert.deepEqual(j.serverErrors[0].took5xx, e.took5xx);
+  assert.deepEqual(j.endpoints.find((x) => x.method === 'POST').dur5xx, { 20: 114, 30: 6 });
+  const md = toMarkdown(r);
+  assert.match(md, /\*\*5xx that look like a timeout\*\* on POST `\/api\/orders` \(10–20 s\)/);
+  assert.match(md, /\| 5xx took \|/);
+  assert.match(md, /10–20 s — looks like a timeout \(95% in 10–20 s\)/);
+  assert.equal(dataOnlyReport(r).data.serverErrors[0].took5xx.timeout, true);
+  const html = toHtml(r, { win });
+  assert.ok(html.includes('"took":"5xx took"') && html.includes('"timeout":"looks like a timeout"'));
+  assert.ok(html.includes('"tk":{'), 'packed for the page');
+});
+
+test('Elasticsearch: duration buckets in the query and the parsed rows', () => {
+  const q = buildQuery({ durationField: 'event.duration', durationUnit: 'ns' });
+  assert.equal(q.aggs.ep.aggs.dur.range.field, 'event.duration');
+  assert.deepEqual(q.aggs.ep.aggs.dur.range.ranges[1], { key: '0.5', from: 1e8, to: 5e8 });
+  assert.deepEqual(q.aggs.ep.aggs.dur5.filter, { range: { 'http.response.status_code': { gte: 500 } } });
+  assert.equal(buildQuery({}).aggs.ep.aggs.dur, undefined, 'no field, no buckets');
+  const rows = esParse(JSON.stringify({ aggregations: { ep: { buckets: [{ key: { method: 'GET', path: '/api/orders' }, doc_count: 10, status: { buckets: [{ key: 200, doc_count: 8 }, { key: 504, doc_count: 2 }] },
+    dur: { buckets: [{ key: '0.1', doc_count: 8 }, { key: '0.5', doc_count: 0 }, { key: '20', doc_count: 2 }] }, dur5: { r: { buckets: [{ key: '20', doc_count: 2 }] } } }] } } }));
+  assert.equal(rows[0].dur, '0.1:8|20:2');
+  assert.equal(rows[0].dur5xx, '20:2');
+});
+
+test('Kibana: duration field from the data view; a unit-less name gets its unit from the median', async () => {
+  const numeric = new Set(['latency', 'event.duration']);
+  const searches = [];
+  const search = async (b) => { searches.push(b); return { aggregations: { p: { values: { '50.0': 0.21 } } } }; };
+  const base = { svcField: 'service.name', timeField: '@timestamp', numeric };
+  assert.deepEqual(await pickKibanaDuration(search, { ...base, o: { service: 's' }, cnt: new Map([['latency', 90], ['event.duration', 10]]) }), { field: 'latency', unit: 's', guessed: true });
+  assert.equal(searches.length, 1);
+  assert.deepEqual(await pickKibanaDuration(search, { ...base, o: { service: 's' }, cnt: new Map([['event.duration', 10]]) }), { field: 'event.duration', unit: 'ns', guessed: false });
+  assert.equal(await pickKibanaDuration(search, { ...base, o: { service: 's' }, cnt: new Map() }), null);
+  await assert.rejects(pickKibanaDuration(search, { ...base, o: { service: 's', durationField: 'message' }, cnt: new Map() }), /not a numeric field/);
+});
+
+test('fetch victorialogs: duration buckets per method+path+status; dur5xx only on 5xx rows', async () => {
+  const NOW = Date.parse('2026-03-10T12:30:00Z');
+  const calls = [];
+  const req = async (path, params) => {
+    calls.push(params.query || '');
+    if (path.endsWith('field_names')) return JSON.stringify({ values: ['method', 'path', 'status', 'request_time'].map((value) => ({ value, hits: 9 })) });
+    if (params.query.includes('count() calls')) return [
+      { method: 'GET', path: '/api/orders', status: '200', calls: '10', d0: '9', d1: '1' },
+      { method: 'GET', path: '/api/orders', status: '504', calls: '3', d6: '3' },
+    ].map((x) => JSON.stringify(x)).join('\n');
+    return '';
+  };
+  const r = await fetchVictoriaLogs(req, { days: 1, now: NOW });
+  assert.deepEqual(r.duration, { field: 'request_time', unit: 's', guessed: false });
+  assert.ok(calls.some((q) => q.includes('count() if (request_time:>=10 request_time:<20) d6')));
+  const ok = r.rows.find((x) => x.status === '200:10'), bad = r.rows.find((x) => x.status === '504:3');
+  assert.equal(ok.dur, '0.1:9|0.5:1');
+  assert.equal(ok.dur5xx, undefined);
+  assert.equal(bad.dur5xx, '20:3');
+});
+
+test('cli: --duration-unit is checked', () => {
+  assert.equal(cli('query', 'elasticsearch', '--duration-field', 'took', '--duration-unit', 'min').status, 2);
+  const q = cli('query', 'elasticsearch', '--duration-field', 'took', '--duration-unit', 's');
+  assert.equal(q.status, 0, q.stderr);
+  assert.match(q.stdout, /"dur5"/);
+});
