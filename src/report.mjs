@@ -132,7 +132,7 @@ export function toMarkdown(r, opt = {}) {
       [...ch.appeared.slice(0, 10).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.calls), '0', 'new']), ...ch.vanished.slice(0, 10).map((/** @type {any} */ x) => [txt(x.method), code(x.path), '0', f1(x.callsBefore), 'gone'])]);
   }
   if (opt.errors?.endpoints?.length) {
-    L.push('## Error texts', '', String(opt.errors.note || '').replace(UNSAFE, ' ').slice(0, 400).replace(/[\\|`*_<>#\[\]]/g, (c) => `\\${c}`), '');
+    L.push('## Error texts', '', String(opt.errors.note || '').replace(UNSAFE, ' ').slice(0, 1200).replace(/[\\|`*_<>#\[\]]/g, (c) => `\\${c}`), '');
     const dr = opt.errors.doubleRecords;
     if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: fetch again with \`--access-filter\` so each request is counted once.`, '');
     for (const e of opt.errors.endpoints) {

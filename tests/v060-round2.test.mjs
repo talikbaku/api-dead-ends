@@ -533,3 +533,11 @@ test('risky flag comes from classify (one rule): report.html uses the row flag, 
   assert.ok(html.includes('"rk":1') && html.includes("e.rk ? el('span', { class: 'badge b-bad' }, S.risky)"));
   assert.ok(!html.includes('heapdump|pprof'), 'no regex copy in the page');
 });
+
+test('report.md prints the whole error-text note (not cut at 400 characters)', () => {
+  const r = classify([], { title: 't', version: '1', base: '', ops: [] });
+  r.totals.requests = 1;
+  const errors = errorsAllowList({ since: 'last 24 h', twinTraces: 5, basis: { distinct5xx: true, level: 'error', levelField: 'log.level', tracesPerEndpoint: 300, hours: 24 }, endpoints: [{ method: 'GET', path: '/a', errors5xx: 1, records5xx: 2, messages: [{ text: 'x', count: 1 }] }] }, { includeTexts: true });
+  assert.ok(errors.note.length > 400);
+  assert.match(toMarkdown(r, { errors }), /read errors\.json before you share a report with these texts\./);
+});

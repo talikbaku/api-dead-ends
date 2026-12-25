@@ -33,7 +33,7 @@ Hours are the finest step of an hourly table: a burst of a few seconds shows as 
 
 ## Error texts
 
-Error records in the same traces as the 5xx responses, last 24 h (up to 300 traces per endpoint); log.level = error, any service. A trace id that unrelated requests share (a resent request id) is skipped, so one request's error never lands on another. Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: 59 trace ids. 5xx here = 5
+Error records in the same traces as the 5xx responses, last 24 h (up to 300 traces per endpoint); log.level = error, any service. A trace id that unrelated requests share (a resent request id) is skipped, so one request's error never lands on another. Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: 59 trace ids. 5xx here = 5xx records. These counts cover the last 24 h, so they can differ from the Server errors table, which covers the report window. Digits, UUIDs, e-mails and secret-looking values are masked. Masking is a safety net: read errors.json before you share a report with these texts.
 
 ### POST `/payments` (logged as `/api/v1/payments`) — 65 × 5xx
 
