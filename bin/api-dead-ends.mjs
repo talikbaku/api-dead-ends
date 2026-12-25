@@ -717,7 +717,7 @@ try {
         await writeSafe(join(v.out, 'report.html'), toHtml(r, { ...extra, win }));
       }
       const t = r.totals;
-      console.error(toTerminal(r, { color: process.stderr.isTTY && !process.env.NO_COLOR, spikes: extra.spikes, changes: extra.changes, tz: v.tz, e2e, excludedToday }) + '\n');
+      console.error(toTerminal(r, { color: process.stderr.isTTY && !process.env.NO_COLOR, spikes: extra.spikes, changes: extra.changes, tz: v.tz, e2e, excludedToday, errors: extra.errors }) + '\n');
       if (trafficOnly) console.error(`${t.operations} endpoints (traffic only, no spec): server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), rare ${t.rare}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
       else console.error(`${t.operations} operations: server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), undocumented ${t.shadow}${t.ambiguous ? ` (${t.ambiguous} a word on a parameter)` : ''}, not called ${t.not_seen}, rare ${t.rare}, deprecated in use ${t.deprecated_in_use}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
     } else process.stdout.write(md);

@@ -454,3 +454,53 @@ test('mcp analyze_usage without spec: traffic only; errorCount applies', async (
   assert.equal(tool.inputSchema.properties.errorCount.type, 'integer');
   assert.match(tool.inputSchema.properties.spec.description, /Optional/);
 });
+
+// ---------- 6. hours vs minutes ----------
+
+import { burstOf, peakWindow, peakText, computeChanges } from '../src/changes.mjs';
+
+test('burstOf: one hour holds the 5xx and the next hour is quiet → burst; a rising trend or the last hour → not', () => {
+  const h = (m) => Array.from({ length: 12 }, (_, i) => m[i] || 0);
+  assert.deepEqual(burstOf(h({ 9: 120, 10: 3 }), 11), { burst: true, burstHour: 9 });
+  assert.equal(burstOf(h({ 9: 40, 10: 45, 11: 50 }), 11).burst, false, 'a trend');
+  assert.equal(burstOf(h({ 11: 120 }), 11).burst, false, 'the last full hour: no hour after it yet');
+  assert.equal(burstOf(h({ 9: 120, 10: 30 }), 11).burst, false, 'the next hour is not quiet');
+  assert.equal(burstOf(h({ 9: 6 }), 11).burst, false, 'too few');
+});
+
+test('peakWindow: the busiest few minutes of an errors.json timeline; malformed input is ignored', () => {
+  const tl = { stepMinutes: 1, points: [['2026-03-10T08:02', 2], ['2026-03-10T09:14', 61], ['2026-03-10T09:15', 25], ['2026-03-10T10:40', 12]] };
+  const w = peakWindow(tl);
+  assert.deepEqual(w, { from: '2026-03-10 09:14', to: '2026-03-10 09:16', n: 86, total: 100, share: 0.86 });
+  assert.equal(peakText(w), '86% of 5xx between 09:14 and 09:16 UTC (2026-03-10)');
+  assert.equal(peakText(peakWindow({ stepMinutes: 1, points: [['2026-03-10T08:00', 10], ['2026-03-10T09:00', 10], ['2026-03-10T10:00', 10]] })), '', 'spread out: nothing to say');
+  for (const bad of [null, {}, { stepMinutes: 'x', points: [] }, { stepMinutes: 1, points: 'x' }, { stepMinutes: 1, points: [['<b>', 50], [1, 2], ['2026-03-10T09:14', 'NaN']] }]) assert.equal(peakWindow(bad), null);
+});
+
+test('report: "First hour with a jump", a burst label and the minutes from error texts', () => {
+  const spec = loadSpec({ paths: { '/api/orders': { post: {} } } });
+  const rows = [];
+  for (const day of ['2026-03-08', '2026-03-09', '2026-03-10']) for (let h = 0; h < 12; h++) {
+    const today = day === '2026-03-10';
+    const e5 = today && h === 9 ? 100 : today && h === 10 ? 2 : 0;
+    rows.push({ method: 'POST', path: '/api/orders', calls: 1000, first_seen: '', last_seen: '', status: new Map([['201', 1000 - e5], ...(e5 ? [['503', e5]] : [])]), hour: `${day}T${String(h).padStart(2, '0')}` });
+  }
+  const ch = computeChanges(rows, spec, { now: Date.parse('2026-03-10T12:10:00Z') });
+  const x = ch.errorsUp[0];
+  assert.equal(x.burst, true);
+  assert.equal(x.burstHour, 9);
+  const errors = { note: 'n', endpoints: [{ method: 'POST', path: '/api/orders', errors5xx: 102, messages: [], timeline: { stepMinutes: 1, points: [['2026-03-10T09:14', 61], ['2026-03-10T09:15', 25], ['2026-03-10T10:40', 2]] } }],
+    doubleRecords: { window: 'last 1 h', records5xx: 64, traces: 32, ratio: 2, doubled: true } };
+  const r = classify(rows.map((q) => ({ ...q, hour: undefined })), spec, { days: 3 });
+  const md = toMarkdown(r, { changes: ch, errors });
+  assert.match(md, /\| Method \| Path \| 5xx today \| Before \(avg\) \| First hour with a jump \| Shape \| Calls change \|/);
+  assert.match(md, /burst in one hour, not a trend \(09:00 UTC\); 98% of 5xx between 09:14 and 09:16 UTC \(2026-03-10\)/);
+  assert.match(md, /### POST `\/api\/orders` — 102 × 5xx\n\n98% of 5xx between 09:14 and 09:16 UTC/);
+  assert.match(md, /\*\*Two records per failed request\?\*\* In the last hour before the export, 64 5xx records carried 32 distinct trace ids/);
+  assert.doesNotMatch(md, /\| Started \|/);
+  const html = toHtml(r, { changes: ch, errors });
+  assert.ok(html.includes('"minutes":"98% of 5xx between 09:14 and 09:16 UTC (2026-03-10)"'));
+  assert.ok(html.includes('"peak":"98% of 5xx'));
+  assert.ok(!html.includes('"timeline"'), 'the page gets text, not the raw timeline');
+  assert.ok(html.includes('"burst":"burst in one hour, not a trend"') && html.includes('"firstJump":"First hour with a jump"'));
+});

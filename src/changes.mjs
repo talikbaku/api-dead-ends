@@ -70,6 +70,7 @@ export function computeChanges(rows, spec, opt = {}) {
       method: e.method, path: e.path, inSpec: e.inSpec,
       calls: sum(e.today.calls), callsBefore: sum(avgH(e.before.calls)), e5: sum(e.today.e5), e5Before: sum(b5), e4: sum(e.today.e4), e4Before: sum(avgH(e.before.e4)),
       firstErrorHour: firstBadHour(e.today.e5, b5),
+      ...burstOf(e.today.e5, upTo),
       hourly5xx: e.today.e5,
       peakRps: e.today.calls.reduce((a, x) => Math.max(a, x), 0) / 3600,
     };
@@ -99,6 +100,59 @@ export function computeChanges(rows, spec, opt = {}) {
       ? `Today (UTC day) 00:00–${String(upTo).padStart(2, '0')}:59 UTC against the same hours on ${prevDays.join(', ')} (average per hour over the days that have it).${precise ? '' : ' The data has no exact last-seen times: if it was exported mid-hour, the last hour is partial.'}`
       : 'No previous days in the data to compare with — fetch with --days 3 or more.',
   };
+}
+
+/**
+ * A one-hour burst, not a trend: at least 80% of today's 5xx fall into one hour, and the hour after it (which must
+ * already be in the data) is quiet again (≤ 10% of that hour). An hourly table cannot say more: a minute-long burst
+ * looks like "5xx up from that hour" — the error texts (--errors) carry 5xx per minute.
+ * @param {number[]} e5 per hour today @param {number} upTo last full hour
+ * @returns {{ burst: boolean, burstHour?: number }}
+ */
+export function burstOf(e5, upTo) {
+  const total = e5.reduce((a, b) => a + b, 0);
+  if (total < 10) return { burst: false };
+  let h = 0;
+  e5.forEach((x, i) => { if (x > e5[h]) h = i; });
+  if (h >= upTo || e5[h] < 0.8 * total || (e5[h + 1] || 0) > 0.1 * e5[h]) return { burst: false };
+  return { burst: true, burstHour: h };
+}
+
+/**
+ * The busiest stretch of a 5xx timeline (errors.json `timeline`): at most `span` steps in a row with the most 5xx.
+ * The timeline comes from a file: anything malformed gives null.
+ * @param {any} tl { stepMinutes, points: [['YYYY-MM-DDTHH:MM', n], …] } @param {{ span?: number, min?: number }} [o]
+ * @returns {{ from: string, to: string, n: number, total: number, share: number } | null} from/to: 'YYYY-MM-DD HH:MM' UTC, `to` exclusive
+ */
+export function peakWindow(tl, o = {}) {
+  const step = Number(tl?.stepMinutes);
+  if (!Number.isInteger(step) || step < 1 || step > 1440 || !Array.isArray(tl?.points)) return null;
+  /** @type {Array<[number, number]>} */
+  const pts = [];
+  for (const p of tl.points.slice(0, 5000)) {
+    if (!Array.isArray(p) || typeof p[0] !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(p[0])) continue;
+    const t = Date.parse(`${p[0]}:00Z`), n = Number(p[1]);
+    if (Number.isFinite(t) && Number.isFinite(n) && n > 0) pts.push([t, n]);
+  }
+  pts.sort((a, b) => a[0] - b[0]);
+  const total = pts.reduce((a, p) => a + p[1], 0);
+  if (!total || total < (o.min ?? 10)) return null;
+  const span = (o.span ?? 5) * step * 60e3;
+  let best = { i: 0, j: 0, n: 0 }, j = 0, sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    while (j < pts.length && pts[j][0] < pts[i][0] + span) { sum += pts[j][1]; j++; }
+    if (sum > best.n) best = { i, j: j - 1, n: sum };
+    sum -= pts[i][1];
+  }
+  const fmt = (/** @type {number} */ t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+  return { from: fmt(pts[best.i][0]), to: fmt(pts[best.j][0] + step * 60e3), n: best.n, total, share: best.n / total };
+}
+
+/** "86% of 5xx between 09:14 and 09:16 UTC (2026-03-10)" when one short stretch holds at least half of them. @param {ReturnType<typeof peakWindow>} w */
+export function peakText(w) {
+  if (!w || w.share < 0.5) return '';
+  const d = w.from.slice(0, 10), same = w.to.slice(0, 10) === d;
+  return `${Math.round(w.share * 100)}% of 5xx between ${w.from.slice(11)} and ${same ? w.to.slice(11) : w.to} UTC (${d})`;
 }
 
 /** First hour where 5xx jump. @param {number[]} today @param {number[]} before */

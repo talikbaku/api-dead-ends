@@ -3,7 +3,7 @@
 
 import { formatStatus } from './usage.mjs';
 import { RISKY, ruleText, overByCount } from './classify.mjs';
-import { hourLabel, rps } from './changes.mjs';
+import { hourLabel, rps, peakWindow, peakText } from './changes.mjs';
 import { UNSAFE } from './textsafe.mjs';
 import { e2eToMarkdown } from './e2e.mjs';
 import { formatDur, tookText } from './duration.mjs';
@@ -110,8 +110,11 @@ export function toMarkdown(r, opt = {}) {
     if (ch.loadAndErrors?.length) sec('Calls and 5xx up together', ['Method', 'Path', 'Calls change', '5xx today', 'Before (avg)', 'Peak req/s'],
       ch.loadAndErrors.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), ratio(x.calls, x.callsBefore), f1(x.e5), f1(x.e5Before), rps(x.peakRps)]),
       'More calls on an endpoint that now fails: retries, a client loop or an exhausted pool are common causes.');
-    if (ch.errorsUp.length) sec('5xx up today', ['Method', 'Path', '5xx today', 'Before (avg)', 'Started', 'Calls change'],
-      ch.errorsUp.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.e5), f1(x.e5Before), x.firstErrorHour == null ? '—' : hourLabel(ch.today, x.firstErrorHour, opt.tz), ratio(x.calls, x.callsBefore)]));
+    const minutes = (/** @type {any} */ x) => peakText(peakWindow((opt.errors?.endpoints || []).find((/** @type {any} */ e) => e.method === x.method && e.path === x.path)?.timeline));
+    if (ch.errorsUp.length) sec('5xx up today', ['Method', 'Path', '5xx today', 'Before (avg)', 'First hour with a jump', 'Shape', 'Calls change'],
+      ch.errorsUp.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.e5), f1(x.e5Before), x.firstErrorHour == null ? '—' : hourLabel(ch.today, x.firstErrorHour, opt.tz),
+        [x.burst ? `burst in one hour, not a trend (${hourLabel(ch.today, x.burstHour, opt.tz)})` : '', txt(minutes(x))].filter(Boolean).join('; '), ratio(x.calls, x.callsBefore)]),
+      'Hours are the finest step of an hourly table: a burst of a few seconds shows as a jump in its hour. "Burst" = at least 80% of today\'s 5xx in one hour and the next hour quiet again. Minutes come from the error texts (`--errors`), when given.');
     if (ch.clientErrorsUp.length) sec('4xx up today', ['Method', 'Path', '4xx today', 'Before (avg)'],
       ch.clientErrorsUp.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.e4), f1(x.e4Before)]));
     if (ch.callsUp.length || ch.callsDown.length) sec('Traffic changes (same hours)', ['Method', 'Path', 'Calls today', 'Before (avg)', 'Change'],
@@ -121,8 +124,11 @@ export function toMarkdown(r, opt = {}) {
   }
   if (opt.errors?.endpoints?.length) {
     L.push('## Error texts', '', txt(opt.errors.note || ''), '');
+    const dr = opt.errors.doubleRecords;
+    if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: fetch again with \`--access-filter\` so each request is counted once.`, '');
     for (const e of opt.errors.endpoints) {
-      L.push(`### ${txt(e.method)} ${code(e.path)} — ${n(Number(e.errors5xx) || 0)} × 5xx`, '', '| Error (digits and IDs masked) | Records | First seen | Example trace |', '|---|---:|---|---|');
+      const pk = peakText(peakWindow(e.timeline));
+      L.push(`### ${txt(e.method)} ${code(e.path)} — ${n(Number(e.errors5xx) || 0)} × 5xx`, '', ...(pk ? [`${txt(pk)}.`, ''] : []), '| Error (digits and IDs masked) | Records | First seen | Example trace |', '|---|---:|---|---|');
       for (const m of e.messages || []) L.push(`| ${txt(m.text)} | ${n(Number(m.count) || 0)} | ${txt(String(m.firstSeen || '').slice(0, 19).replace('T', ' '))} | ${code(m.trace || '')} |`);
       L.push('');
     }
@@ -197,7 +203,7 @@ export function toMarkdown(r, opt = {}) {
 /**
  * Short plain-text summary for the terminal (stderr): the top of each finding, at most `top` rows each.
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
- * @param {{ top?: number, color?: boolean, spikes?: any[], changes?: any, tz?: string, e2e?: any, excludedToday?: string|null }} [opt]
+ * @param {{ top?: number, color?: boolean, spikes?: any[], changes?: any, tz?: string, e2e?: any, excludedToday?: string|null, errors?: any }} [opt]
  */
 export function toTerminal(r, opt = {}) {
   const top = opt.top ?? 3;
@@ -225,7 +231,7 @@ export function toTerminal(r, opt = {}) {
     if (!ch.previousDays.length) L.push(`${c.d}  ${ch.note}${c.x}`);
     // one line per endpoint: 5xx, start hour and, when calls rose with them, the calls change
     const together = new Set((ch.loadAndErrors || []).map((/** @type {any} */ x) => `${x.method} ${x.path}`));
-    for (const x of ch.errorsUp.slice(0, top)) L.push(row(x.method, x.path, `${n(x.e5)} × 5xx (before ${n(Math.round(x.e5Before))})${x.firstErrorHour == null ? '' : `, from ${hourLabel(ch.today, x.firstErrorHour, opt.tz)}`}${together.has(`${x.method} ${x.path}`) ? `, calls ${pc(x.calls, x.callsBefore)} too` : ''}`));
+    for (const x of ch.errorsUp.slice(0, top)) L.push(row(x.method, x.path, `${n(x.e5)} × 5xx (before ${n(Math.round(x.e5Before))})${x.burst ? `, burst in one hour (${hourLabel(ch.today, x.burstHour, opt.tz)}), not a trend` : x.firstErrorHour == null ? '' : `, first jump at ${hourLabel(ch.today, x.firstErrorHour, opt.tz)}`}${together.has(`${x.method} ${x.path}`) ? `, calls ${pc(x.calls, x.callsBefore)} too` : ''}${(() => { const m = peakText(peakWindow((opt.errors?.endpoints || []).find((/** @type {any} */ e) => e.method === x.method && e.path === x.path)?.timeline)); return m ? `; ${m}` : ''; })()}`));
     const shown = new Set(ch.errorsUp.slice(0, top).map((/** @type {any} */ x) => `${x.method} ${x.path}`));
     for (const x of ch.callsUp.filter((/** @type {any} */ x) => !shown.has(`${x.method} ${x.path}`)).slice(0, 2)) L.push(row(x.method, x.path, `calls ${pc(x.calls, x.callsBefore)}`));
     if (ch.load) L.push(`${c.d}  peak ${rps(ch.load.peakRps)} req/s at ${hourLabel(ch.today, ch.load.peakHour, opt.tz)} (before ${rps(ch.load.peakRpsBefore)})${c.x}`);
