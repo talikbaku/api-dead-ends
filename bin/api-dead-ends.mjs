@@ -78,7 +78,7 @@ Commands:
       no --spec           traffic only: errors, durations and changes; no undocumented / not-called lists
       --days N            window length (default: inferred from first/last seen)
       --rare N            fewer calls than this = rare (default 100)
-      --out DIR           write report.md + report.json there (default: print Markdown)
+      --out DIR           write report.md, report.json and report.html there (default: print Markdown)
       --json              print report.json to stdout instead of Markdown
       --probe FILE        add a probe.json (from \`probe --out\`) to report.html
       --duplicates FILE   add duplicates.json (from \`convert accesslog … --duplicates FILE\`) to the report

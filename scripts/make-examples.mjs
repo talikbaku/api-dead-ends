@@ -5,8 +5,10 @@
 //                                    (dur, dur5xx), a one-hour 5xx burst on POST /payments that looks like a timeout,
 //                                    a few 5xx a day on GET /products (many in total, far under 1%: --error-count) and
 //                                    5xx on an undocumented route
-//   examples/shop-errors.json        error texts as `fetch … --errors` writes them: masked texts, a 5xx timeline per
-//                                    minute, trace ids with two records per request, the double-record warning
+//   examples/shop-errors.json        error texts as `fetch … --errors --access-filter …` writes them: masked texts, a 5xx
+//                                    timeline per minute, trace ids with two records per request read once. The
+//                                    export used --access-filter (one record per request), so the usage table and
+//                                    errors5xx count each request once and there is no double-record warning.
 //   examples/report/                 report --spec … --errors … --error-count 500
 //   examples/report-no-spec/         the same usage table without a spec (traffic only)
 
@@ -85,12 +87,11 @@ const minute = (/** @type {string} */ hm) => `${TODAY}T${hm}`;
 const payTimeline = [['14:06', 2], ['14:31', Math.round(pay5 * 0.58)], ['14:32', Math.round(pay5 * 0.3)], ['14:33', 3], ['14:52', 1]];
 const errors = {
   since: 'last 24 h',
-  note: 'Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.',
+  note: 'Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = 5xx records. Digits, UUIDs, e-mails and secret-looking values masked.',
   fields: { trace: 'trace.id', error: 'error.message', level: 'log.level' },
   twinTraces: Math.round(pay5 * 0.9),
-  doubleRecords: { window: 'last 1 h', records5xx: 46, traces: 23, ratio: 2, doubled: true },
   endpoints: [
-    { method: 'POST', path: '/api/v1/payments', errors5xx: pay5, records5xx: pay5 * 2, traces: Math.min(pay5, 300),
+    { method: 'POST', path: '/api/v1/payments', errors5xx: pay5, records5xx: pay5, traces: Math.min(pay5, 300),
       messages: [
         { text: 'payment provider: no response within {n} ms, giving up', count: Math.round(pay5 * 0.8), firstSeen: `${TODAY}T14:06:12.000Z`, trace: '{example-trace-1}' },
         { text: 'charge {token} failed: upstream connect error or disconnect/reset before headers', count: Math.round(pay5 * 0.2), firstSeen: `${TODAY}T14:31:02.000Z`, trace: '{example-trace-2}' },
@@ -113,3 +114,4 @@ for (const d of ['report', 'report-no-spec']) rmSync(EX + d, { recursive: true, 
 mkdirSync(EX + 'report', { recursive: true });
 console.log(run(['report', '--usage', 'examples/shop-usage-hourly.csv', '--spec', 'examples/shop.openapi.json', '--errors', 'examples/shop-errors.json', '--error-count', '500', '--out', 'examples/report']));
 console.log(run(['report', '--usage', 'examples/shop-usage-hourly.csv', '--errors', 'examples/shop-errors.json', '--error-count', '500', '--out', 'examples/report-no-spec']));
+// README "Try the demo" runs the same two commands

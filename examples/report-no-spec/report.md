@@ -6,7 +6,7 @@
 - **5xx that look like a timeout** on POST `/api/v1/payments` (30–60 s): at least 80% of their 5xx took about the same time.
 - **2 recent spikes**: 5xx over the threshold in the last days and ≥ 3× the days before.
 - **1 endpoint with many client errors** (4xx other than 401/404 ≥ 10%).
-- 4,210,932 requests to 26 endpoints in 30 days, 2026-10-26 – 2026-11-24; 2 rare.
+- 4,134,178 requests in 26 method+path pairs (26 endpoints) in 30 days, 2026-10-26 – 2026-11-24; 2 rare; noise set aside: 4 pairs.
 
 > **Traffic only, no spec.** The endpoints come from the usage table itself, so this report shows errors, durations and changes, but cannot say which endpoints are undocumented or not called. Pass `--spec` (or build one with `spec from-routes`) for those.
 
@@ -31,9 +31,7 @@ Hours are the finest step of an hourly table: a burst of a few seconds shows as 
 
 ## Error texts
 
-Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.
-
-> **Two records per failed request?** In the last hour before the export, 46 5xx records carried 23 distinct trace ids (2 per request). 5xx counts in the usage table may be about doubled: fetch again with `--access-filter` so each request is counted once.
+Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = 5xx records. Digits, UUIDs, e-mails and secret-looking values masked.
 
 ### POST `/api/v1/payments` — 65 × 5xx
 
@@ -61,22 +59,22 @@ Over the threshold in a recent window and at least 3× the 5xx share of the days
 
 ## Server errors
 
-Rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ 500 responses at any share (change with `--error-share`, `--error-min`, `--error-count`).
+Rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ 500 responses at any share (change with `--error-share`, `--error-min`, `--error-count`). "5xx took" is the range from the 10th to the 90th percentile of the 5xx durations, in fixed buckets (< 0.1 s … ≥ 60 s); "n of N measured" when fewer than 90% of the 5xx had a duration.
 
 | Method | Path | Calls | 5xx | Share | 5xx took | Statuses |
 |---|---|---:|---:|---:|---|---|
-| POST | `/api/v1/promo/apply` | 24,541 | 5,751 | 23.43% | 0.1–1 s | 200:18790 500:5751 |
-| DELETE | `/api/v1/orders/{id}` | 4,459 | 345 | 7.74% | 0.1–0.5 s | 200:4114 500:345 |
-| POST | `/api/v1/orders/{id}/retry` | 1,252 | 52 | 4.15% | 0.1–0.5 s | 200:1199 500:52 |
-| GET | `/api/v1/products/search` | 223,226 | 1,099 | 0.49% (over by count) | 2–10 s | 200:222127 504:1099 |
-| GET | `/api/v1/products` | 1,116,763 | 651 | 0.06% (over by count) | 0.1–0.5 s | 200:1116112 503:651 |
+| POST | `/api/v1/promo/apply` | 24,541 | 5,751 | 23.43% | 0.1–1 s (447 of 5,751 measured) | 200:18790 500:5751 |
+| DELETE | `/api/v1/orders/{id}` | 4,459 | 345 | 7.74% | 0.1–0.5 s (37 of 345 measured) | 200:4114 500:345 |
+| POST | `/api/v1/orders/{id}/retry` | 1,252 | 52 | 4.15% | 0.1–0.5 s (5 of 52 measured) | 200:1199 500:52 |
+| GET | `/api/v1/products/search` | 223,226 | 1,099 | 0.49% (over by count) | 2–10 s (937 of 1,099 measured) | 200:222127 504:1099 |
+| GET | `/api/v1/products` | 1,116,763 | 651 | 0.06% (over by count) | 0.1–0.5 s (71 of 651 measured) | 200:1116112 503:651 |
 
 ## Other endpoints with 5xx (below the threshold)
 
 | Method | Path | Calls | 5xx | Share | 5xx took |
 |---|---|---:|---:|---:|---|
-| POST | `/api/v1/orders` | 80,385 | 313 | 0.39% | 0.1–0.5 s |
-| POST | `/api/v1/payments` | 76,078 | 93 | 0.12% | 30–60 s — looks like a timeout (93% in 30–60 s) |
+| POST | `/api/v1/orders` | 80,385 | 313 | 0.39% | 0.1–0.5 s (34 of 313 measured) |
+| POST | `/api/v1/payments` | 76,078 | 93 | 0.12% | 30–60 s (70 of 93 measured) — looks like a timeout (93% in 30–60 s) |
 
 ## Per day: endpoints with 5xx
 

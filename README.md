@@ -298,7 +298,7 @@ Exit codes: `0` ok · `1` check failed · `2` bad input.
 ```bash
 git clone https://github.com/talikbaku/api-dead-ends.git && cd api-dead-ends
 node bin/api-dead-ends.mjs report --usage examples/shop-usage-hourly.csv --spec examples/shop.openapi.json --errors examples/shop-errors.json --error-count 500 --out /tmp/report   # then open /tmp/report/report.html
-node bin/api-dead-ends.mjs report --usage examples/shop-usage-hourly.csv --out /tmp/report-no-spec   # no spec: traffic only
+node bin/api-dead-ends.mjs report --usage examples/shop-usage-hourly.csv --errors examples/shop-errors.json --error-count 500 --out /tmp/report-no-spec   # no spec: traffic only
 ```
 
 All data in `examples/` is synthetic.

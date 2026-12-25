@@ -6,7 +6,7 @@ import { RISKY, ruleText, overByCount } from './classify.mjs';
 import { hourLabel, rps, peakWindow, peakText } from './changes.mjs';
 import { UNSAFE } from './textsafe.mjs';
 import { e2eToMarkdown } from './e2e.mjs';
-import { formatDur, tookText } from './duration.mjs';
+import { formatDur, tookText, TOOK_NOTE } from './duration.mjs';
 
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
@@ -77,7 +77,7 @@ export function toMarkdown(r, opt = {}) {
   if ((opt.spikes || []).length) L.push(`- **${pl(opt.spikes.length, 'recent spike')}**: 5xx over the threshold in the last days and ≥ 3× the days before.`);
   if (t.clientErrors) L.push(`- **${pl(t.clientErrors, 'endpoint')} with many client errors** (4xx other than 401/404 ≥ 10%).`);
   if (noSpec) {
-    L.push(`- ${n(t.requests)} requests to ${pl(t.operations, 'endpoint')} in ${winTxt}${r.window.from ? `, ${day(r.window.from)} – ${day(r.window.to)}` : ''}${t.rare ? `; ${t.rare} rare` : ''}.`, '');
+    L.push(`- ${n(t.requests - (t.noiseRequests || 0))} requests in ${pl(t.rows - (t.noise || 0), 'method+path pair')} (${pl(t.operations, 'endpoint')}) in ${winTxt}${r.window.from ? `, ${day(r.window.from)} – ${day(r.window.to)}` : ''}${t.rare ? `; ${t.rare} rare` : ''}${t.noise ? `; noise set aside: ${pl(t.noise, 'pair')}` : ''}.`, '');
     L.push('> **Traffic only, no spec.** The endpoints come from the usage table itself, so this report shows errors, durations and changes, but cannot say which endpoints are undocumented or not called. Pass `--spec` (or build one with `spec from-routes`) for those.', '');
     const om = Number(/** @type {any} */ (r.api).omittedEndpoints) || 0;
     if (om) L.push(`> **${pl(om, 'more endpoint')} left out**: a report without a spec keeps the ${n(t.operations)} busiest endpoints (those with 5xx first). Thousands of distinct paths usually mean IDs or words that were not folded.`, '');
@@ -130,7 +130,7 @@ export function toMarkdown(r, opt = {}) {
     if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: fetch again with \`--access-filter\` so each request is counted once.`, '');
     for (const e of opt.errors.endpoints) {
       const pk = peakText(peakWindow(e.timeline));
-      L.push(`### ${txt(e.method)} ${code(e.path)} — ${n(Number(e.errors5xx) || 0)} × 5xx`, '', ...(pk ? [`${txt(pk)}.`, ''] : []), '| Error (digits and IDs masked) | Records | First seen | Example trace |', '|---|---:|---|---|');
+      L.push(`### ${txt(e.method)} ${code(e.op || e.path)}${e.op && e.op !== e.path ? ` (logged as ${code(e.path)})` : ''} — ${n(Number(e.errors5xx) || 0)} × 5xx`, '', ...(pk ? [`${txt(pk)}.`, ''] : []), '| Error (digits and IDs masked) | Records | First seen | Example trace |', '|---|---:|---|---|');
       for (const m of e.messages || []) L.push(`| ${txt(m.text)} | ${n(Number(m.count) || 0)} | ${txt(String(m.firstSeen || '').slice(0, 19).replace('T', ' '))} | ${code(m.trace || '')} |`);
       L.push('');
     }
@@ -139,11 +139,12 @@ export function toMarkdown(r, opt = {}) {
   if (sp.length) sec('Recent spikes', ['Method', 'Path', 'Window', '5xx', 'Share', 'Days before'],
     sp.map((x) => [x.method, code(x.path), `last ${pl(x.window, 'day')}`, n(x.errors5xx), pct(x.errors5xx, x.calls), `${(x.wholeShare * 100).toFixed(2)}%`]),
     'Over the threshold in a recent window and at least 3× the 5xx share of the days before it. Look at what changed.');
-  const took = (/** @type {any} */ e) => txt(tookText(e.took5xx));
+  const took = (/** @type {any} */ e) => txt(tookText(e.took5xx, e.errors5xx));
+  const anyTook = [...r.serverErrors, ...r.errorsBelow].some((e) => /** @type {any} */ (e).took5xx);
   const undoc = (/** @type {any} */ e) => (e.undocumented ? 'not in the spec' : '');
   sec('Server errors', ['Method', 'Path', 'Calls', '5xx', 'Share', '5xx took', 'Statuses', 'Note'],
     r.serverErrors.map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), `${pct(e.errors5xx, e.calls)}${overByCount(e.errors5xx, e.calls, th) ? ' (over by count)' : ''}`, took(e), st(e.status), undoc(e)]),
-    `Rule: ${ruleText(th)} (change with \`--error-share\`, \`--error-min\`, \`--error-count\`).`);
+    `Rule: ${ruleText(th)} (change with \`--error-share\`, \`--error-min\`, \`--error-count\`).${anyTook ? ` ${TOOK_NOTE}` : ''}`);
   if (r.errorsBelow.length) sec('Other endpoints with 5xx (below the threshold)', ['Method', 'Path', 'Calls', '5xx', 'Share', '5xx took', 'Note'],
     r.errorsBelow.slice(0, TOP).map((e) => [e.method, code(e.path), n(e.calls), n(e.errors5xx), pct(e.errors5xx, e.calls), took(e), undoc(e)]));
   // Per-day numbers (the text behind the HTML sparklines) for endpoints with 5xx and recent spikes.
@@ -242,6 +243,10 @@ export function toTerminal(r, opt = {}) {
   sec(c.r, `▲ Recent spikes: ${sp.length}`, sp.map((x) => row(x.method, x.path, `${(x.share * 100).toFixed(1)}% 5xx in the last ${x.window} day${x.window === 1 ? '' : 's'} (before: ${(x.wholeShare * 100).toFixed(1)}%)`)), sp.length);
   sec(c.r, `✖ Server errors: ${t.serverErrors}${t.serverErrorsBelowThreshold ? ` (+${t.serverErrorsBelowThreshold} below threshold)` : ''}`,
     r.serverErrors.map((e) => row(e.method, e.path, `${n(e.errors5xx)} × 5xx  ${((e.errors5xx / e.calls) * 100).toFixed(1)}%${/** @type {any} */ (e).undocumented ? '  (not in the spec)' : ''}${/** @type {any} */ (e).took5xx?.timeout ? `  took ${/** @type {any} */ (e).took5xx.top}: looks like a timeout` : ''}`)), t.serverErrors);
+  // 5xx that look like a timeout, also on endpoints below the threshold (a fixed limit somewhere is worth a look)
+  const slowBelow = r.errorsBelow.filter((e) => /** @type {any} */ (e).took5xx?.timeout);
+  sec(c.y, `⏱ Below the threshold, 5xx that look like a timeout: ${slowBelow.length}`,
+    slowBelow.map((e) => row(e.method, e.path, `${n(e.errors5xx)} × 5xx  ${((e.errors5xx / e.calls) * 100).toFixed(2)}%  took ${/** @type {any} */ (e).took5xx.top}`)), slowBelow.length);
   if (/** @type {any} */ (r.api).trafficOnly) { L.push(`${c.d}Traffic only, no spec: undocumented and not-called endpoints need --spec.${c.x}`); return L.join('\n'); }
   sec(c.y, `! Undocumented (called, not in spec): ${t.shadow}`, r.shadow.map((s) => row(s.method, s.path, `${n(s.calls)} calls`)), t.shadow);
   const ns = r.endpoints.filter((e) => e.class === 'not_seen');

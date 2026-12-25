@@ -335,3 +335,64 @@ test('report.md: a backslash in error texts cannot undo the escaping (no link fr
   assert.ok(md.includes('\\\\\\[x\\\\\\](https://evil.example)'), 'every backslash and bracket escaped');
   assert.doesNotMatch(md, /(^|[^\\])\\\[x/m);
 });
+
+// ---------- report details ----------
+
+import { toTerminal } from '../src/report.mjs';
+import { toHtml } from '../src/html.mjs';
+import { loadSpec } from '../src/spec.mjs';
+
+const SPEC = loadSpec({ openapi: '3.0.0', info: { title: 'Shop', version: '1' }, paths: { '/api/orders': { get: {} }, '/api/orders/{id}': { get: {} }, '/api/carts': { get: {} } } });
+const durRow = (method, path, calls, status, dur5xx) => ({ method, path, calls, status: new Map(Object.entries(status).map(([k, v]) => [k, v])), ...(dur5xx ? { dur5xx: new Map(Object.entries(dur5xx)) } : {}) });
+
+test('"5xx took": "n of N measured" below 90% coverage, the p10–p90 meaning is explained', () => {
+  const r = classify([durRow('GET', '/api/orders', 1000, { 200: 900, 504: 100 }, { 30: 40 }), durRow('GET', '/api/carts', 500, { 200: 480, 500: 20 }, { 0.5: 19 })], SPEC, { days: 1 });
+  const md = toMarkdown(r);
+  assert.match(md, /\| GET \| `\/api\/orders` \|[^\n]*20–30 s \(40 of 100 measured\) — looks like a timeout/);
+  assert.doesNotMatch(md, /19 of 20 measured/, '95% measured: no note');
+  assert.match(md, /10th to the 90th percentile/);
+  const html = toHtml(r, {});
+  assert.ok(html.includes('10th to the 90th percentile') && html.includes("' ' + S.measured + ')'"));
+});
+
+test('report.html: the "5xx took" column only when some row has durations', () => {
+  const html = toHtml(classify([durRow('GET', '/api/orders', 1000, { 200: 900, 500: 100 })], SPEC, { days: 1 }), {});
+  assert.ok(html.includes('const hasTook = l.e5.some((e) => e.tk)') && html.includes('hasTook ? S.took : null'));
+});
+
+test('terminal: 5xx that look like a timeout are named below the threshold too; HTML "Look at first" lists them', () => {
+  const r = classify([durRow('GET', '/api/orders', 100000, { 200: 99950, 504: 50 }, { 30: 50 })], SPEC, { days: 1 });
+  assert.equal(r.serverErrors.length, 0);
+  const t = toTerminal(r);
+  assert.match(t, /Below the threshold, 5xx that look like a timeout: 1\n {2}GET {4}\/api\/orders .*took 20–30 s/);
+  const html = toHtml(r, {});
+  assert.ok(html.includes("!over.has(e.m + ' ' + e.p) && e.tk && e.tk.timeout"));
+});
+
+test('error texts: the heading shows the spec operation and the logged path', () => {
+  const r = classify([durRow('GET', '/api/orders/{id}', 100, { 200: 50, 500: 50 })], SPEC, { days: 1 });
+  const errors = { note: '', endpoints: [{ method: 'GET', path: '/api/orders/ab12', op: '/api/orders/{id}', errors5xx: 50, messages: [] }] };
+  assert.match(toMarkdown(r, { errors }), /### GET `\/api\/orders\/\{id\}` \(logged as `\/api\/orders\/ab12`\) — 50 × 5xx/);
+  assert.ok(toHtml(r, { errors }).includes("' (' + S.loggedAs + ' ' + e.path + ')'"));
+});
+
+test('report.html: accessible names with counts, wrapping tabs, focusable scroll regions, aligned headers', () => {
+  const html = toHtml(classify([durRow('GET', '/api/orders', 10, { 200: 10 })], SPEC, { days: 1 }), {});
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert.match(css, /\.tabs\{display:flex;flex-wrap:wrap/);
+  assert.doesNotMatch(css.match(/\.tabs\{[^}]*\}/)[0], /overflow-x/);
+  assert.match(css, /th\.n\{text-align:right\}/);
+  assert.match(css, /\.card p\{margin:0;padding:9px 13px\}/);
+  for (const s of ["c ? [el('span', { class: 'sr' }, ', '), el('span', { class: 'cnt '", "el('span', { class: 'k', style: 'display:block' }, k), el('span', { class: 'sr' }, ', ')", "scrollIntoView({ block: 'nearest', inline: 'nearest' })", "c.setAttribute('role', 'region')", "c.setAttribute('tabindex', '0')"]) assert.ok(html.includes(s), s);
+});
+
+test('report without a spec: summary counts pairs without noise; the traffic-only sentence is not repeated in the footer', () => {
+  const rows = parseUsage('method,path,calls,status\nGET,/api/a,100,200:100\nPOST,/api/a,50,201:50\nOPTIONS,/api/a,30,204:30\n');
+  const r = classify(rows, specFromTraffic(rows), { days: 1 });
+  assert.match(toMarkdown(r), /- 150 requests in 2 method\+path pairs \(2 endpoints\) in 1 day; 1 rare; noise set aside: 1 pair\./);
+  assert.ok(toHtml(r, {}).includes("(D.api.noSpec ? '' : ' ' + S.notVerdict)"));
+});
+
+test('top-level --help: --out writes report.html too', async () => {
+  assert.match((await run(['--help'])).stdout, /--out DIR\s+write report\.md, report\.json and report\.html there/);
+});

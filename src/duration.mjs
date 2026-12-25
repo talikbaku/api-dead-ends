@@ -169,8 +169,21 @@ export function summarizeDur(m) {
   return { n, range, top: durLabel(DUR_KEYS[top]), topShare: Math.round(topShare * 1000) / 1000, timeout: topShare >= 0.8 && lower >= 5 && n >= 5 };
 }
 
-/** Short text for a report cell: "20–30 s" or "20–30 s — looks like a timeout (93%)". @param {ReturnType<typeof summarizeDur>} s */
-export function tookText(s) {
+/** Shown with "5xx took": what the range means. */
+export const TOOK_NOTE = '"5xx took" is the range from the 10th to the 90th percentile of the 5xx durations, in fixed buckets (< 0.1 s … ≥ 60 s); "n of N measured" when fewer than 90% of the 5xx had a duration.';
+
+/** " (12 of 40 measured)" when fewer than 90% of `total` have a duration, else ''. @param {ReturnType<typeof summarizeDur>} s @param {number} total */
+export function measuredText(s, total) {
+  if (!s || !(total > 0) || s.n >= 0.9 * total) return '';
+  return ` (${s.n.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} measured)`;
+}
+
+/**
+ * Short text for a report cell: "20–30 s", "20–30 s (40 of 100 measured)" or "20–30 s — looks like a timeout (93%)".
+ * @param {ReturnType<typeof summarizeDur>} s @param {number} [total] 5xx of the endpoint, for the coverage note
+ */
+export function tookText(s, total) {
   if (!s) return '';
-  return s.timeout ? `${s.range} — looks like a timeout (${Math.round(s.topShare * 100)}% in ${s.top})` : s.range;
+  const r = s.range + (total ? measuredText(s, total) : '');
+  return s.timeout ? `${r} — looks like a timeout (${Math.round(s.topShare * 100)}% in ${s.top})` : r;
 }

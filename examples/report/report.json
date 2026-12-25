@@ -3011,26 +3011,19 @@
   },
   "errors": {
     "since": "last 24 h",
-    "note": "Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.",
+    "note": "Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = 5xx records. Digits, UUIDs, e-mails and secret-looking values masked.",
     "fields": {
       "trace": "trace.id",
       "error": "error.message",
       "level": "log.level"
     },
     "twinTraces": 59,
-    "doubleRecords": {
-      "window": "last 1 h",
-      "records5xx": 46,
-      "traces": 23,
-      "ratio": 2,
-      "doubled": true
-    },
     "endpoints": [
       {
         "method": "POST",
         "path": "/api/v1/payments",
         "errors5xx": 65,
-        "records5xx": 130,
+        "records5xx": 65,
         "traces": 65,
         "messages": [
           {
