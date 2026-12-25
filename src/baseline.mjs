@@ -22,10 +22,11 @@ export function compareBaseline(r, base, opt = {}) {
   const knownParams = new Set([...known].map((b) => anyParam(String(b))));
   // A {word} segment (words folded or hidden at report time) matches any word in older baselines that kept the literal.
   // Both ways: a baseline written with words hidden ({word}) matches a run that shows or folds them, and the other way.
-  const withWord = [...known].filter((b) => String(b).includes('{word}'));
+  // Parameter names are normalised on both sides first ({tenant} and {id} are the same parameter).
+  const withWord = [...knownParams].filter((b) => b.includes('{word}'));
   const isKnown = (/** @type {string} */ k) => known.has(k) || knownParams.has(anyParam(k))
-    || (k.includes('{word}') && [...known].some((b) => wordMatch(k, b)))
-    || withWord.some((b) => wordMatch(String(b), k));
+    || (k.includes('{word}') && [...knownParams].some((b) => wordMatch(anyParam(k), b)))
+    || withWord.some((b) => wordMatch(b, anyParam(k)));
   const newShadow = r.shadow.filter((s) => !isKnown(`${s.method} ${s.path}`));
   const prevDep = new Map((base?.deprecatedInUse ?? []).map((/** @type {any} */ d) => [d.key, d.calls]));
   const depGrowth = r.endpoints

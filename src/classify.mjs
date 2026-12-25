@@ -4,6 +4,7 @@
 import { matchOp, pathKnown } from './spec.mjs';
 import { maskWords, specVocabulary } from './words.mjs';
 import { addDur, summarizeDur } from './duration.mjs';
+import { addRow } from './usage.mjs';
 
 /** @typedef {import('./usage.mjs').UsageRow} UsageRow */
 /** @typedef {import('./spec.mjs').Operation} Operation */
@@ -279,7 +280,7 @@ export function ruleText(th) {
 }
 
 /** Debug, admin and infrastructure paths: worth a look when they answer 2xx. */
-export const RISKY = /(^|\/)(debug|actuator|admin|internal|metrics|env|config|\.env|\.git|phpinfo|console|swagger|api-docs|heapdump|trace|pprof|vars)(\/|$|\.)/i;
+export const RISKY = /(^|\/)(debug|actuator|admin|wp-(admin|login)|internal|metrics|env|config|\.env|\.git|phpinfo|console|swagger|api-docs|heapdump|trace|pprof|vars)(\/|$|\.)/i;
 
 /**
  * A word in the path sits on a parameter of this operation.
@@ -321,6 +322,25 @@ function noteLiteralOnParam(lits, op, r, base) {
  * @param {Options} opt
  */
 export function noiseKind(r, known, opt) {
+  return noiseKindOf(r, known, opt);
+}
+
+/**
+ * "METHOD path" of every pair classify sets aside as noise, judged over the whole table (all days and hours summed),
+ * so per-day and per-hour views (perDay, "What changed today") leave out exactly the noise of the report.
+ * @param {any[]} rows @param {{ ops: any[] }} spec @param {{ keepPreflight?: boolean }} [opt] @returns {Set<string>}
+ */
+export function noiseKeys(rows, spec, opt = {}) {
+  /** @type {Map<string, any>} */
+  const whole = new Map();
+  for (const r of rows) addRow(whole, { ...r, day: undefined, hour: undefined }, { template: false });
+  // cheap checks first: only a candidate (preflight, scanner path, 404/405 only) is matched against the spec
+  return new Set([...whole.values()].filter((x) => (noiseKind(x, true, opt) || noiseKind(x, false, opt)) && !matchOp(spec.ops, x.method, x.path)
+    && noiseKind(x, pathKnown(spec.ops, x.path), opt)).map((x) => `${x.method} ${x.path}`));
+}
+
+/** @param {any} r @param {boolean} known @param {any} opt */
+function noiseKindOf(r, known, opt) {
   if (!opt.keepPreflight && (r.method === 'OPTIONS' || r.method === 'HEAD')) return 'preflight';
   if (PROBE.some((re) => re.test(r.path)) && !sumStatus(r.status, (c) => c >= 200 && c < 300)) return 'probe';
   const all = sumStatus(r.status, () => true);

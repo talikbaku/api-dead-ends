@@ -2,9 +2,9 @@
 // Time windows over a per-day usage table: the whole period, the last 7, 3 and 1 days.
 // A window is "the last N days that have data" (ending at the latest day in the table, not today).
 
-import { classify, sumStatus, opKey, twinPaths, twinsOn, noiseKind } from './classify.mjs';
+import { classify, sumStatus, opKey, twinPaths, twinsOn, noiseKeys } from './classify.mjs';
 import { addRow } from './usage.mjs';
-import { matchOp, pathKnown } from './spec.mjs';
+import { matchOp } from './spec.mjs';
 
 export const WINDOWS = [null, 7, 3, 1];
 
@@ -41,11 +41,7 @@ export function computeWindows(rows, spec, opt = {}) {
   const omitted = /** @type {Set<string> | undefined} */ (/** @type {any} */ (spec).omitted);
   // noise (scanner paths, preflight) gets no series: its raw paths would reach report.json and report.html
   // (judged over every day, today included, the way classify judges a row)
-  const whole = new Map();
-  for (const r of rows) addRow(whole, { ...r, day: undefined }, { template: false });
-  // cheap checks first: only a candidate (preflight, scanner path, 404/405 only) is matched against the spec
-  const candidate = (/** @type {any} */ x) => noiseKind(x, true, opt) || noiseKind(x, false, opt);
-  const noise = new Set([...whole.values()].filter((x) => candidate(x) && !matchOp(spec.ops, x.method, x.path) && noiseKind(x, pathKnown(spec.ops, x.path), opt)).map((x) => `${x.method} ${x.path}`));
+  const noise = noiseKeys(rows, spec, opt);
   for (const r of rows) {
     if (!r.day || (omitted?.size && omitted.has(`${r.method} ${r.path}`)) || noise.has(`${r.method} ${r.path}`)) continue;
     const op = matchOp(spec.ops, r.method, r.path);

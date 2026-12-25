@@ -5,12 +5,12 @@
 // "Today" is the UTC day of the last full hour in the data.
 
 import { matchOp } from './spec.mjs';
-import { sumStatus } from './classify.mjs';
+import { sumStatus, noiseKeys } from './classify.mjs';
 
 /**
  * @param {import('./usage.mjs').UsageRow[]} rows  rows with `hour` ('YYYY-MM-DDTHH', UTC)
  * @param {{ ops: any[] }} spec
- * @param {{ now?: number, days?: number, minCalls?: number }} [opt]  days: how many previous days to compare with (default 2)
+ * @param {{ now?: number, days?: number, minCalls?: number, keepPreflight?: boolean }} [opt]  days: how many previous days to compare with (default 2)
  */
 export function computeChanges(rows, spec, opt = {}) {
   const hrs = [...new Set(rows.map((r) => r.hour).filter(Boolean))].sort();
@@ -36,6 +36,8 @@ export function computeChanges(rows, spec, opt = {}) {
   const hrSet = new Set(hrs);
   const daysAt = Array.from({ length: H }, (_, h) => candidates.filter((d) => hrSet.has(`${d}T${String(h).padStart(2, '0')}`)).length);
   const prevDays = candidates.filter((d) => hrs.some((h) => h.startsWith(d)));
+  // noise (preflight, scanner paths, 404-only) counts in the totals but is no endpoint: its raw paths stay out
+  const noise = noiseKeys(rows, spec, { keepPreflight: opt.keepPreflight });
   const keyOf = (/** @type {any} */ r) => { const op = matchOp(spec.ops, r.method, r.path); return op ? `${op.method} ${op.path}` : `${r.method} ${r.path}`; };
 
   /** @typedef {{ calls: number[], e5: number[], e4: number[] }} Hours */
@@ -50,6 +52,8 @@ export function computeChanges(rows, spec, opt = {}) {
     if (h > upTo) continue;
     const side = day === today ? 'today' : candidates.includes(day) ? 'before' : null;
     if (!side) continue;
+    const e5 = sumStatus(r.status, (c) => c >= 500), e4 = sumStatus(r.status, (c) => c >= 400 && c < 500);
+    if (noise.has(`${r.method} ${r.path}`)) { const t = tot[side]; t.calls[h] += r.calls; t.e5[h] += e5; t.e4[h] += e4; continue; }
     const k = keyOf(r);
     let e = by.get(k);
     if (!e) {
@@ -57,7 +61,6 @@ export function computeChanges(rows, spec, opt = {}) {
       e = { method, path: p.join(' '), inSpec: !!matchOp(spec.ops, r.method, r.path), today: hours(), before: hours() };
       by.set(k, e);
     }
-    const e5 = sumStatus(r.status, (c) => c >= 500), e4 = sumStatus(r.status, (c) => c >= 400 && c < 500);
     for (const t of [e[side], tot[side]]) { t.calls[h] += r.calls; t.e5[h] += e5; t.e4[h] += e4; }
   }
   /** per-hour average over the previous days that have that hour @param {number[]} a */

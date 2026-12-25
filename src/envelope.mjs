@@ -80,6 +80,9 @@ export function envelope(tool, data, opt = {}) {
 const num = (/** @type {unknown} */ x) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
 const pick = (/** @type {Record<string, unknown>} */ o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined));
 
+/** The note shown with error texts (the file's own note is not passed on). */
+export const ERRORS_NOTE = 'Error records in the same traces as the 5xx responses (from fetch … --errors; trace ids shared by several requests skipped). Digits, UUIDs, e-mails and secret-looking values masked — masking is a safety net: read errors.json before sharing.';
+
 /**
  * errors.json rebuilt from the fields the tool writes (allow-list): a hand-written file with other keys cannot pass
  * free text on. Error texts (`messages`) only with `includeTexts`; otherwise `messageCount`.
@@ -90,7 +93,10 @@ export function errorsAllowList(j, o = {}) {
   const str = (/** @type {unknown} */ x, /** @type {number} */ n) => (typeof x === 'string' ? stripUnsafe(x, n) : undefined);
   const dr = j.doubleRecords && typeof j.doubleRecords === 'object' ? j.doubleRecords : null;
   return pick({
-    since: str(j.since, 40), note: str(j.note, 400), twinTraces: num(j.twinTraces), textsLeftOut: j.textsLeftOut === true ? true : undefined,
+    // `since` only in the tool's own form ("last 24 h") or as an ISO date; the note is the tool's fixed text, never
+    // free text from the file
+    since: typeof j.since === 'string' && (/^last \d{1,5} h$/.test(j.since) || /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/.test(j.since)) ? j.since : undefined,
+    note: ERRORS_NOTE, twinTraces: num(j.twinTraces), textsLeftOut: j.textsLeftOut === true ? true : undefined,
     doubleRecords: dr ? pick({ records5xx: num(dr.records5xx), traces: num(dr.traces), ratio: num(dr.ratio), doubled: dr.doubled === true, accessFilter: dr.accessFilter === true ? true : undefined }) : undefined,
     endpoints: j.endpoints.filter((/** @type {any} */ e) => e && typeof e === 'object').map((/** @type {any} */ e) => {
       const msgs = Array.isArray(e.messages) ? e.messages.filter((/** @type {any} */ m) => m && typeof m === 'object') : [];

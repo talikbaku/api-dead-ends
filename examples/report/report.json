@@ -2748,17 +2748,13 @@
   },
   "errors": {
     "since": "last 24 h",
-    "note": "Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = 5xx records. Digits, UUIDs, e-mails and secret-looking values masked.",
-    "fields": {
-      "trace": "trace.id",
-      "error": "error.message",
-      "level": "log.level"
-    },
+    "note": "Error records in the same traces as the 5xx responses (from fetch … --errors; trace ids shared by several requests skipped). Digits, UUIDs, e-mails and secret-looking values masked — masking is a safety net: read errors.json before sharing.",
     "twinTraces": 59,
     "endpoints": [
       {
         "method": "POST",
         "path": "/api/v1/payments",
+        "op": "/payments",
         "errors5xx": 65,
         "records5xx": 65,
         "traces": 65,
@@ -2800,12 +2796,12 @@
               1
             ]
           ]
-        },
-        "op": "/payments"
+        }
       },
       {
         "method": "GET",
         "path": "/api/v1/products",
+        "op": "/products",
         "errors5xx": 23,
         "records5xx": 23,
         "traces": 23,
@@ -2849,8 +2845,7 @@
               3
             ]
           ]
-        },
-        "op": "/products"
+        }
       }
     ]
   },

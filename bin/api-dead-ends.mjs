@@ -744,15 +744,16 @@ try {
       // printed once the report's window is known: the left-out requests are those of that window, as in the report
       if (noSpecNote) noSpecNote(Number(/** @type {any} */ (r.api).omittedEndpoints) || 0, Number(/** @type {any} */ (r.api).omittedRequests) || 0);
       const { computeChanges } = await import('../src/changes.mjs');
-      const changes = hourlyRows.some((x) => x.hour) ? computeChanges(hourlyRows, rspec) : null;
+      const changes = hourlyRows.some((x) => x.hour) ? computeChanges(hourlyRows, rspec, { keepPreflight: !!v['keep-preflight'] }) : null;
       // E2E coverage counts every row, today included: the QA run usually just finished.
       const e2e = v.e2e ? e2eCoverage(classify(rows, rspec, { ...cOpt, days: win ? win.windows.all.window.days : nums.days }),
         { ignore: v['e2e-ignore'] ? String(v['e2e-ignore']).split(',').map((x) => Number(x.trim())).filter(Boolean) : E2E_IGNORE }) : null;
       const excludedToday = win?.excludedDay || null;
       const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz, e2e, excludedToday, folded: fd.folded, words: wordMode, surface: /** @type {'cli'} */ ('cli'),
         // --data-only without --include-error-texts: no error texts in ANY output of the run (counts and timelines only)
+        // every output (report.md/json/html, --json, the agent JSON) gets errors.json through the allow-list
         errors: errorsText == null ? null : v['data-only'] && !v['include-error-texts'] ? { ...errorsAllowList(errorsFile(JSON.parse(errorsText), wordMode, rspec), { includeTexts: false }), textsLeftOut: true }
-          : errorsFile(JSON.parse(errorsText), wordMode, rspec), probe, duplicates };
+          : errorsAllowList(errorsFile(JSON.parse(errorsText), wordMode, rspec), { includeTexts: true }), probe, duplicates };
       return { r, extra, win, spec: rspec };
     };
     if (v.tz) { try { new Intl.DateTimeFormat('en-US', { timeZone: String(v.tz) }); } catch { console.error(`Note: unknown time zone --tz ${v.tz}; hours are shown in UTC only.`); } }
