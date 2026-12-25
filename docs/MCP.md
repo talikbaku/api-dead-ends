@@ -38,9 +38,11 @@ The numbers never depend on AI. If you want an assistant to help read results an
 | `setup_plan` | commands per service for a source (same as `init --yes --dry-run`) | no |
 | `build_query` | the query to run in your observability tool | no |
 | `spec_from_routes` | minimal OpenAPI from a framework route list | only with `out`: a new `.json` inside the working directory |
-| `analyze_usage` | report as JSON: server errors (with share), below-threshold 5xx, client errors, undocumented, not called, deprecated in use; options `words` (`hide` default, `fold`, `show`), `twins` (`on`/`off`), `includeToday`, `e2e` + `e2eIgnore`, `errorCount` (a finding at N 5xx whatever the share). Without `spec` and `routes`: traffic only (`data.trafficOnly`; pass `words: "fold"`, since `hide` merges every word without a spec) | no |
+| `analyze_usage` | report as JSON: server errors (with share), below-threshold 5xx, client errors, undocumented, not called, deprecated in use; options `words` (`hide` default, `fold`, `show`), `twins` (`on`/`off`), `includeToday`, `e2e` + `e2eIgnore`, `errorCount` (a finding at N 5xx whatever the share). Without `spec` and `routes`: traffic only (`data.trafficOnly`, no not-seen list, at most the 5,000 busiest endpoints, `data.omittedEndpoints` when more). Words stay hidden by default, so different routes can merge (`/api/orders` and `/api/carts` → `/api/{word}`); `data.wordsNote` says so. Pass a spec or routes, or `words: "fold"` (a position folds only at 20+ different words) if the human agrees to share path words | no |
 | `init` | non-interactive setup for a source | `api-dead-ends.config.json` + `.api-dead-ends/` (never overwrites) |
 | `write_report` | report.md / .json / .html (with windows and spikes when the usage has days) | only under `.api-dead-ends/` |
+
+Error texts (`--errors`), "What changed today" and burst labels are CLI-only: they need an hourly usage table and an `errors.json`, and error texts are free text from logs, which the MCP tools never read. Run `report --usage … --errors errors.json --json --data-only` (error texts only with `--include-error-texts`) and read that file.
 
 ### Output envelope (0.4.0)
 
