@@ -172,10 +172,10 @@ From the synthetic demo in [`examples/`](examples/) — [full report](examples/r
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/claude-dark.svg">
-  <img src="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/claude-light.svg" width="720" alt="Claude Code with the api-dead-ends plugin: it calls detect_project and analyze_usage, finds DELETE /orders/{id} failing 7.4% of the time and a 502 spike on POST /payments, lists endpoints not called in 90 days, and says not seen does not prove an endpoint is dead">
+  <img src="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/claude-light.svg" width="720" alt="Claude Code with the api-dead-ends plugin: it reads the incident report and says that POST /payments returned 65 502s on 24 November, mostly between 14:31 and 14:33 UTC, very likely a timeout because 60 of them took 30–60 s, and lists three endpoints with no calls in 30 days, noting that this does not prove they are dead">
 </picture>
 
-<sub>A real Claude Code run with the plugin on the synthetic test project; answer abridged.</sub>
+<sub>A real Claude Code run with the plugin (0.6.0) on the synthetic Shop API from `examples/`; steps and answer abridged.</sub>
 
 **Claude Code plugin** (MCP server + a skill with guardrails):
 

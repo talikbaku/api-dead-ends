@@ -95,8 +95,9 @@ if (process.argv[2]) {
     lines: [
       ...s.steps.map((t) => ({ text: `  ⏺ ${t}`, color: 'user' })),
       { text: '' },
-      ...wrap(s.answer).map((text) => ({ text, ...(/^(Broken|Undocumented|Not called|Next)/.test(text) ? { bold: true } : {}) })),
+      ...wrap(s.answer).map((text) => ({ text, ...(/^(What broke$|Since when$|Is it a timeout\?$|What nobody calls$|POST \/payments broke)/.test(text) ? { bold: true } : {}) })),
     ],
+    width: 790,
     cycle: 24,
     file: 'claude',
   });

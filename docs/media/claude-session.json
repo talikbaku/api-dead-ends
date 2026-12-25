@@ -1,11 +1,11 @@
 {
-  "source": "Real `claude -p` run with --plugin-dir on the synthetic test project, 2026-11-25. Answer abridged (lines kept verbatim, tables flattened).",
-  "prompt": "Which endpoints of orders and payments are broken, and which does nobody call?",
+  "source": "Real `claude -p` run (Claude Code 2.1.358) with --plugin-dir (api-dead-ends 0.6.0) on the synthetic Shop API from examples/, 2026-12-25. `.api-dead-ends/incident.agent.json` was written before the run by `report --include-today --errors … --data-only`. Steps and answer abridged (sentences kept verbatim, table flattened, Markdown removed).",
+  "prompt": "What broke on 24 November, since when, is it a timeout, and what does nobody call?",
   "steps": [
     "Skill api-dead-ends:api-health",
-    "ade · detect_project",
-    "ade · analyze_usage  orders  (Datadog APM, 90 days)",
-    "ade · analyze_usage  payments  (Prometheus, 30 days)"
+    "Read .api-dead-ends/incident.agent.json  (report --data-only)",
+    "Read openapi.json",
+    "Grep observability/usage.csv"
   ],
-  "answer": "I analysed only the exported files in observability/. Nothing was sent to production.\nBroken: orders DELETE /orders/{id} — 1,080 / 14,580 5xx (7.4%), about 12 a day for 90 days.\nBroken: payments POST /payments — no 502s until 2026-11-22, since then 60 a day (about 2.3% of payment creations). Check what changed around 2026-11-22.\nNot called in the window: orders POST /orders/{id}/repeat — zero calls in 90 days (confidence high). payments GET /payments/export — may be periodic; 30 days could miss it.\nUndocumented: orders GET /orders/export — 1,800 calls, Datadog records it as its own route, missing from routes.txt.\n\"Not seen\" doesn't prove an endpoint is dead. I haven't changed or deprecated anything."
+  "answer": "POST /payments broke on 24 November, in a short burst of 502s that looks like a timeout.\n\nWhat broke\nPOST /payments returned 65 502s out of 2,676 calls that day, against an average of 2.5 on the two days before. It wasn't a traffic spike: successful payments stayed normal, at 199 that hour.\nSince when\nThe main burst was 14:31–14:33 UTC, with 62 of the 65 errors.\nIs it a timeout?\nVery likely yes. 60 of the 65 failures took 30–60 s, and the other 5 were in the bucket just below. I can't confirm the cause: the report leaves out the error texts, and this folder has no handler code.\nWhat nobody calls\nThese had no calls from 26 October to 24 November: POST /orders/{id}/repeat, GET /admin/stats, GET /export/orders.csv (looks periodic, so 30 days may be too short).\nThis doesn't prove they're dead, as they may be rare or not logged.\nNext step: was there a release, or a payment provider incident, around 14:30 UTC?"
 }
