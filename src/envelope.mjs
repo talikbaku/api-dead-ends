@@ -6,6 +6,7 @@
 // - free-text error messages are dropped (counts kept) unless includeErrorTexts is set;
 // - spec free text (title, operationId) is kept only when it is a plain identifier.
 
+import { noSpecWordsNote } from './traffic.mjs';
 import { stripUnsafe } from './textsafe.mjs';
 
 const KEEP = /[A-Za-z0-9/_.{}~-]/;
@@ -79,14 +80,15 @@ export function envelope(tool, data, opt = {}) {
 /**
  * The report as an envelope for agents: totals and lists, paths escaped, error texts only on request.
  * @param {any} r classify result
- * @param {{ spikes?: any[], changes?: any, errors?: any, e2e?: any, excludedToday?: string|null, folded?: any[], toolVersion?: string }} [extra]
+ * @param {{ spikes?: any[], changes?: any, errors?: any, e2e?: any, excludedToday?: string|null, folded?: any[], toolVersion?: string, words?: string }} [extra]
  * @param {{ includeErrorTexts?: boolean }} [opt]
  */
 export function dataOnlyReport(r, extra = {}, opt = {}) {
   const brief = (/** @type {any} */ e) => ({ method: e.method, path: e.path, calls: e.calls, errors5xx: e.errors5xx, class: e.class, status: e.status,
     ...(e.undocumented ? { undocumented: true } : {}), ...(e.took5xx ? { took5xx: e.took5xx } : {}) });
   const data = {
-    api: { version: ident(r.api?.version), base: r.api?.base, ...(r.api?.trafficOnly ? { trafficOnly: true } : {}) },
+    api: { version: ident(r.api?.version), base: r.api?.base, ...(r.api?.trafficOnly ? { trafficOnly: true, wordsNote: noSpecWordsNote(extra.words) } : {}),
+      ...(r.api?.omittedEndpoints ? { omittedEndpoints: r.api.omittedEndpoints } : {}) },
     window: { ...r.window, excludedToday: extra.excludedToday ?? null },
     totals: r.totals,
     thresholds: r.thresholds,

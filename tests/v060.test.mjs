@@ -377,7 +377,7 @@ test('specFromTraffic: operations from traffic, without noise or 404-only paths'
   const r = classify(parseUsage(NOSPEC_CSV), s, { days: 7, twins: false });
   assert.equal(r.api.trafficOnly, true);
   assert.equal(r.totals.shadow, 0);
-  assert.equal(r.totals.not_seen, 0);
+  assert.equal('not_seen' in r.totals, false, 'nothing is "not called" without a spec');
   assert.equal(r.totals.noise, 3);
   assert.equal(r.serverErrors[0].path, '/api/orders');
   const md = toMarkdown(r);

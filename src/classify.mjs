@@ -65,7 +65,7 @@ export function opKey(op, twins) {
 
 /**
  * @param {UsageRow[]} rows
- * @param {{ ops: Operation[], title: string, version: string, base: string, generated?: boolean, trafficOnly?: boolean }} spec
+ * @param {{ ops: Operation[], title: string, version: string, base: string, generated?: boolean, trafficOnly?: boolean, omitted?: Set<string> }} spec
  * @param {Options} [opt]
  */
 export function classify(rows, spec, opt = {}) {
@@ -144,6 +144,9 @@ export function classify(rows, spec, opt = {}) {
       periodicHint: x.calls === 0 && /report|export|monthly|annual|yearly|close|reconcil|batch|cron|job|sync|upload|import/i.test(x.op.path),
     };
   });
+  // Without a spec every operation comes from the traffic: one with no calls (an op built from rows that a more
+  // specific op took, or from days outside this window) is not "not called", it is not there.
+  if (spec.trafficOnly) endpoints = endpoints.filter((e) => e.calls > 0);
   let twinsMerged = 0;
   if (twinsOn(spec, opt)) {
     const tw = twinPaths(spec);
@@ -218,7 +221,8 @@ export function classify(rows, spec, opt = {}) {
   const count = (/** @type {string} */ c) => endpoints.filter((e) => e.class === c).length;
 
   return {
-    api: { title: spec.title, version: spec.version, base: spec.base, ...(/** @type {any} */ (spec).trafficOnly ? { trafficOnly: true } : {}) },
+    api: { title: spec.title, version: spec.version, base: spec.base, ...(/** @type {any} */ (spec).trafficOnly ? { trafficOnly: true } : {}),
+      ...(/** @type {any} */ (spec).omitted?.size ? { omittedEndpoints: /** @type {any} */ (spec).omitted.size } : {}) },
     window: { days, from: minOf(rows, 'first_seen'), to: maxOf(rows, 'last_seen'), confidence },
     totals: {
       operations: endpoints.length,
@@ -226,7 +230,7 @@ export function classify(rows, spec, opt = {}) {
       rows: rows.length,
       used: count('used'),
       rare: count('rare'),
-      not_seen: count('not_seen'),
+      ...(spec.trafficOnly ? {} : { not_seen: count('not_seen') }),
       deprecated_in_use: count('deprecated_in_use'),
       shadow: shadow.length,
       shadowRequests: shadowCalls,

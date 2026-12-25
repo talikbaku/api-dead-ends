@@ -204,18 +204,19 @@ test('0.4.0 cli: bad --words / --twins / --e2e-ignore / --error-level / --host a
   assert.match(d.stderr, /--data-only needs/);
 });
 
-test('0.4.0 cli: the Node end-of-life note is shown only for network commands', () => {
+test('cli: the Node security note is shown for network commands and for commands that parse files', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ade-'));
   writeFileSync(join(dir, 'spec.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'W', version: '1' }, paths: { '/w': { get: {} } } }));
   writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/w,5,200:5\n');
-  const env = { ...process.env }; delete env.API_DEAD_ENDS_NO_NODE_NOTE;
+  const env = { ...process.env, API_DEAD_ENDS_NODE_VERSION: '26.15.0' }; delete env.API_DEAD_ENDS_NO_NODE_NOTE;
   const rep = runEnv({ cwd: dir, env }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--json');
-  assert.doesNotMatch(rep.stderr, /end-of-life/);
-  const f = runEnv({ cwd: dir, env }, 'fetch', 'victorialogs');
-  const old = Number(process.versions.node.split('.')[0]) < 22;
-  if (old) assert.match(f.stderr, /end-of-life/); else assert.doesNotMatch(f.stderr, /end-of-life/);
-  const quiet = runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } }, 'fetch', 'victorialogs');
-  assert.doesNotMatch(quiet.stderr, /end-of-life/);
+  assert.equal(rep.status, 0, rep.stderr);
+  assert.match(rep.stderr, /Node 26\.15\.0 misses Node\.js security fixes.*CVE-2026-143945.*26\.15\.1/);
+  assert.match(runEnv({ cwd: dir, env }, 'convert', 'csv', 'u.csv').stderr, /misses Node\.js security fixes/);
+  assert.match(runEnv({ cwd: dir, env }, 'fetch', 'victorialogs').stderr, /misses Node\.js security fixes/);
+  assert.doesNotMatch(runEnv({ cwd: dir, env }, 'query', 'elasticsearch').stderr, /misses Node/, 'no file, no network');
+  assert.doesNotMatch(runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NODE_VERSION: '26.15.1' } }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--json').stderr, /misses Node|end-of-life/);
+  assert.doesNotMatch(runEnv({ cwd: dir, env: { ...env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } }, 'report', '--usage', 'u.csv', '--spec', 'spec.json', '--json').stderr, /misses Node/);
 });
 
 test('cli: datadog-apm --hourly → query text and an hourly usage.csv (logs2k6 input)', () => {

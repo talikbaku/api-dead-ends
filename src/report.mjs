@@ -49,7 +49,7 @@ export function toMarkdown(r, opt = {}) {
   const TOP = opt.top ?? 60;
   const n = (/** @type {number} */ x) => x.toLocaleString('en-US');
   const code = (/** @type {string} */ s) => `\`${String(s).replace(UNSAFE, ' ').replace(/`/g, "'").replace(/\|/g, '\\|')}\``;
-  const txt = (/** @type {string} */ s) => String(s).replace(UNSAFE, ' ').replace(/[|`*_<>#\[\]]/g, (c) => `\\${c}`).slice(0, 240);
+  const txt = (/** @type {string} */ s) => String(s).replace(UNSAFE, ' ').replace(/[\\|`*_<>#\[\]]/g, (c) => `\\${c}`).slice(0, 240);
   const st = (/** @type {Map<string, number>} */ m, k = 4) => formatStatus(m).split('|').slice(0, k).join(' ');
   const day = (/** @type {string} */ s) => (s ? s.slice(0, 10) : '');
   const pct = (/** @type {number} */ a, /** @type {number} */ b) => `${((a / b) * 100).toFixed(2)}%`;
@@ -79,6 +79,8 @@ export function toMarkdown(r, opt = {}) {
   if (noSpec) {
     L.push(`- ${n(t.requests)} requests to ${pl(t.operations, 'endpoint')} in ${winTxt}${r.window.from ? `, ${day(r.window.from)} – ${day(r.window.to)}` : ''}${t.rare ? `; ${t.rare} rare` : ''}.`, '');
     L.push('> **Traffic only, no spec.** The endpoints come from the usage table itself, so this report shows errors, durations and changes, but cannot say which endpoints are undocumented or not called. Pass `--spec` (or build one with `spec from-routes`) for those.', '');
+    const om = Number(/** @type {any} */ (r.api).omittedEndpoints) || 0;
+    if (om) L.push(`> **${pl(om, 'more endpoint')} left out**: a report without a spec keeps the ${n(t.operations)} busiest endpoints (those with 5xx first). Thousands of distinct paths usually mean IDs or words that were not folded.`, '');
   } else {
     L.push(`- **${pl(t.shadow, 'undocumented endpoint')}** called (not in the spec)${r.shadow.some((x) => RISKY.test(x.path)) ? ' — **includes debug/admin paths**' : ''}${t.ambiguous ? `; plus ${t.ambiguous} path${t.ambiguous === 1 ? '' : 's'} that may be separate routes (see the hint below)` : ''}.`);
     L.push(`- **${pl(t.not_seen, 'endpoint')} not called** in ${winTxt}${t.rare ? `, ${t.rare} rare` : ''}${t.deprecated_in_use ? `, ${t.deprecated_in_use} deprecated but still called` : ''}. Confidence: **${r.window.confidence}**.`);
@@ -123,7 +125,7 @@ export function toMarkdown(r, opt = {}) {
       [...ch.appeared.slice(0, 10).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.calls), '0', 'new']), ...ch.vanished.slice(0, 10).map((/** @type {any} */ x) => [txt(x.method), code(x.path), '0', f1(x.callsBefore), 'gone'])]);
   }
   if (opt.errors?.endpoints?.length) {
-    L.push('## Error texts', '', String(opt.errors.note || '').replace(UNSAFE, ' ').slice(0, 400).replace(/[|`*_<>#\[\]]/g, (c) => `\\${c}`), '');
+    L.push('## Error texts', '', String(opt.errors.note || '').replace(UNSAFE, ' ').slice(0, 400).replace(/[\\|`*_<>#\[\]]/g, (c) => `\\${c}`), '');
     const dr = opt.errors.doubleRecords;
     if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: fetch again with \`--access-filter\` so each request is counted once.`, '');
     for (const e of opt.errors.endpoints) {

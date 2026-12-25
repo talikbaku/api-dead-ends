@@ -94,6 +94,10 @@ function esc(s) {
  * @param {string} path
  */
 export function matchOp(ops, method, path) {
+  // An operation whose path is exactly the logged path (same method) is the best match: no other path can match it
+  // with fewer parameters. Looked up in a Map built once per ops list, so a spec built from traffic (thousands of
+  // operations, every row an exact hit) stays linear instead of testing every regex for every row.
+  if (method !== 'ANY') { const hit = exactIndex(ops).get(`${method} ${path}`); if (hit) return hit; }
   const c = ops.filter((o) => o.re.test(path) && (method === 'ANY' || o.method === method || o.method === 'ANY'));
   c.sort((a, b) => a.params - b.params || b.literals - a.literals || (a.method === 'ANY' ? 1 : 0) - (b.method === 'ANY' ? 1 : 0));
   return c[0] || null;
@@ -104,7 +108,25 @@ export function matchOp(ops, method, path) {
  * @param {string} path
  */
 export function pathKnown(ops, path) {
-  return ops.some((o) => o.re.test(path));
+  return exactIndex(ops).has(` ${path}`) || ops.some((o) => o.re.test(path));
+}
+
+/** @type {WeakMap<Operation[], { n: number, m: Map<string, Operation> }>} */
+const EXACT = new WeakMap();
+/** "METHOD path" → operation (the first one, as in the spec), and " path" for every path. @param {Operation[]} ops */
+function exactIndex(ops) {
+  let x = EXACT.get(ops);
+  if (!x || x.n !== ops.length) {
+    /** @type {Map<string, Operation>} */
+    const m = new Map();
+    for (const o of ops) {
+      if (!m.has(`${o.method} ${o.path}`)) m.set(`${o.method} ${o.path}`, o);
+      if (!m.has(` ${o.path}`)) m.set(` ${o.path}`, o);
+    }
+    x = { n: ops.length, m };
+    EXACT.set(ops, x);
+  }
+  return x.m;
 }
 
 /**

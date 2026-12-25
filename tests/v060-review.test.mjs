@@ -198,3 +198,140 @@ test('--errors (VictoriaLogs): with --access-filter the twin part leaves the acc
   assert.equal(r4.endpoints[0].errors5xx, 4);
   assert.equal(r4.endpoints[0].records5xx, 8);
 });
+
+// ---------- reports without a spec, CLI flags, Node note ----------
+
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { classify } from '../src/classify.mjs';
+import { specFromTraffic } from '../src/traffic.mjs';
+import { parseUsage } from '../src/usage.mjs';
+import { toMarkdown } from '../src/report.mjs';
+import { nodeSecurityStatus, wantsNodeNote } from '../src/nodecheck.mjs';
+
+/** MCP tools/call over stdio; returns { id: result } */
+async function mcp(cwd, calls) {
+  const p = spawn(process.execPath, [BIN, 'mcp'], { cwd, env: { ...process.env, API_DEAD_ENDS_NO_NODE_NOTE: '1' } });
+  let buf = '';
+  const out = [];
+  p.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { out.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+  const msgs = [{ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25' } },
+    ...calls.map((c, i) => (c.method ? { jsonrpc: '2.0', id: i + 1, ...c } : { jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: c }))];
+  p.stdin.end(msgs.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  await new Promise((r) => p.on('close', r));
+  return Object.fromEntries(out.map((m) => [m.id, m.result ?? { protocolError: m.error }]));
+}
+
+const ROUTES_CSV = 'method,path,calls,status\n' + ['orders', 'carts', 'users', 'payments', 'invoices'].map((w, i) => `GET,/api/${w},${1000 + i},200:${995 + i}|500:5\nPOST,/api/${w},300,201:300`).join('\n') + '\n';
+
+test('mcp without a spec: words stay hidden by default, with a note; nothing is "not seen"', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-rev-'));
+  writeFileSync(join(dir, 'u.csv'), ROUTES_CSV);
+  const res = await mcp(dir, [{ name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7 } }, { name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, words: 'fold' } },
+    { name: 'write_report', arguments: { usage: 'u.csv', days: 7, out: '.api-dead-ends/r' } }, { method: 'tools/list' }]);
+  const hide = res[1].structuredContent.data;
+  assert.equal(hide.trafficOnly, true);
+  assert.match(hide.wordsNote, /different routes can merge.*words "fold" if the user agrees/);
+  assert.ok(hide.serverErrors.every((e) => !/orders|carts|users|payments|invoices/.test(e.path)), 'no word leaves without consent');
+  assert.equal('not_seen' in hide.totals, false);
+  assert.equal(hide.totals.operations, 2, 'GET and POST /{word}/{word}: no phantom 0-call operation');
+  const fold = res[2].structuredContent.data;
+  assert.equal(fold.totals.operations, 10, 'fold keeps the routes apart');
+  assert.equal(fold.serverErrors.length, 0);
+  assert.equal(fold.errorsBelowThreshold.length, 5, '5xx of different routes stay apart');
+  assert.match(fold.wordsNote, /20 or more different words/);
+  assert.match(res[3].structuredContent.data.wordsNote, /different routes can merge/);
+  const tools = res[4].tools;
+  for (const n of ['analyze_usage', 'write_report']) assert.match(tools.find((t) => t.name === n).inputSchema.properties.spec.description, /different routes can merge.*words \\?"fold\\?" if the user agrees/, n);
+  assert.match(tools.find((t) => t.name === 'write_report').inputSchema.properties.spec.description, /need the CLI/);
+});
+
+test('classify without a spec never says "not seen", even for an operation with no calls in the window', () => {
+  const rows = parseUsage('method,path,calls,status\nGET,/api/a,10,200:10\nGET,/api/b,5,200:5\n');
+  const spec = specFromTraffic(rows);
+  const r = classify(rows.filter((x) => x.path === '/api/a'), spec, { days: 1 });
+  assert.deepEqual(r.endpoints.map((e) => e.path), ['/api/a']);
+  assert.equal('not_seen' in r.totals, false);
+  assert.ok(!r.endpoints.some((e) => e.class === 'not_seen'));
+});
+
+test('cli report --json --data-only without a spec hides words by default; human reports fold', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-rev-'));
+  const slugs = ['north-bakery', 'blue-kiosk', 'tiny-garden', 'river-books', 'cozy-lamps'];
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\n' + slugs.map((s) => `GET,/api/shops/${s}/orders,200,200:150|500:50`).join('\n') + '\n');
+  const a = await run(['report', '--usage', 'u.csv', '--days', '7', '--json', '--data-only'], { cwd: dir });
+  assert.equal(a.status, 0, a.stderr);
+  for (const s of slugs) assert.ok(!a.stdout.includes(s), s);
+  assert.ok(a.stdout.includes('{word}'));
+  assert.match(JSON.parse(a.stdout).data.api.wordsNote, /different routes can merge/);
+  assert.match(a.stderr, /no --spec.*Words in paths are hidden as \{word\}.*--words fold if you agree/);
+  const b = await run(['report', '--usage', 'u.csv', '--days', '7'], { cwd: dir });
+  assert.ok(b.stdout.includes('north-bakery'), 'fold: 5 words < 20, kept for the human report');
+  assert.match(b.stderr, /20\+ different words: pass --words hide before sharing/);
+});
+
+test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths stay fast (CLI and MCP, also hourly)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-rev-'));
+  // two word positions per path, each word once: nothing folds
+  const w = (i) => (i * 2654435761 >>> 0).toString(36).replace(/[0-9]/g, (c) => 'abcdefghij'[c]);
+  let csv = 'method,path,calls,status\n';
+  for (let i = 0; i < 20000; i++) csv += `GET,/api/x${w(i)}/y${w(i)},3,${i === 19999 ? '500:3' : '401:3'}\n`;
+  writeFileSync(join(dir, 'u.csv'), csv);
+  let h = 'method,path,calls,status,day,hour\n';
+  for (let d = 1; d <= 14; d++) for (let i = 0; i < 1500; i++) {
+    const day = `2026-03-${String(d).padStart(2, '0')}`;
+    h += `GET,/api/x${w(i + d * 977)}/y${w(i + d * 977)},3,401:3,${day},${day}T${String(i % 24).padStart(2, '0')}\n`;
+  }
+  writeFileSync(join(dir, 'h.csv'), h);
+  let t = Date.now();
+  const a = await run(['report', '--usage', 'u.csv', '--days', '7', '--out', 'rep'], { cwd: dir });
+  assert.equal(a.status, 0, a.stderr);
+  assert.ok(Date.now() - t < 3000, `CLI took ${Date.now() - t} ms`);
+  assert.match(a.stderr, /5000 endpoints from the usage table \(15000 more endpoints left out/);
+  const j = JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8'));
+  assert.equal(j.api.omittedEndpoints, 15000);
+  assert.equal(j.totals.operations, 5000);
+  assert.equal(j.errorsBelow.length + j.serverErrors.length, 1, 'the endpoint with 5xx is kept');
+  assert.match(readFileSync(join(dir, 'rep', 'report.md'), 'utf8'), /15,000 more endpoints left out/);
+  t = Date.now();
+  const hr = await run(['report', '--usage', 'h.csv', '--out', 'rep-h'], { cwd: dir });
+  assert.equal(hr.status, 0, hr.stderr);
+  assert.ok(Date.now() - t < 3000, `CLI hourly took ${Date.now() - t} ms`);
+  t = Date.now();
+  const res = await mcp(dir, [{ name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, words: 'fold' } }, { name: 'analyze_usage', arguments: { usage: 'h.csv', words: 'fold' } }]);
+  assert.ok(Date.now() - t < 3000 * 2, `MCP took ${Date.now() - t} ms`);
+  assert.equal(res[1].structuredContent.data.omittedEndpoints, 15000);
+  assert.ok(res[2].structuredContent.data.totals);
+});
+
+test('cli --error-count: whole numbers only, negative values get the range message, checked before any note', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-rev-'));
+  writeFileSync(join(dir, 'u.csv'), ROUTES_CSV);
+  for (const x of ['-5', '2.5', '0', 'x']) {
+    const r = await run(['report', '--usage', 'u.csv', '--error-count', x], { cwd: dir });
+    assert.equal(r.status, 2, x);
+    assert.match(r.stderr, /--error-count must be a whole number between 1 and 1000000000000/, x);
+    assert.doesNotMatch(r.stderr, /no --spec|ambiguous/, x);
+  }
+  const neg = await run(['report', '--usage', 'u.csv', '--rare', '-3'], { cwd: dir });
+  assert.match(neg.stderr, /--rare must be a number between 1/);
+});
+
+test('Node check: 26 before 26.15.1 misses CVE-2026-143945; the note covers commands that parse files', () => {
+  assert.equal(nodeSecurityStatus('26.15.0'), 'old');
+  assert.equal(nodeSecurityStatus('26.15.1'), '');
+  assert.equal(nodeSecurityStatus('24.24.0'), '');
+  assert.equal(nodeSecurityStatus('22.24.0'), '');
+  assert.equal(nodeSecurityStatus('25.9.0'), 'eol');
+  for (const [c, s] of [['report'], ['convert'], ['spec', 'from-routes'], ['logging-probe', 'verify'], ['logging-probe', 'send'], ['fetch', 'kibana'], ['probe']]) assert.equal(wantsNodeNote(c, s), true, c);
+  for (const c of ['query', 'detect', 'init', undefined]) assert.equal(wantsNodeNote(c), false, String(c));
+});
+
+test('report.md: a backslash in error texts cannot undo the escaping (no link from log text)', () => {
+  const rows = parseUsage('method,path,calls,status\nGET,/api/a,100,200:50|500:50\n');
+  const r = classify(rows, specFromTraffic(rows), { days: 1 });
+  const md = toMarkdown(r, { errors: { note: 'n \\[x\\](https://evil.example)', endpoints: [{ method: 'GET', path: '/api/a', errors5xx: 50, messages: [{ text: '\\[x\\](https://evil.example)', count: 3, firstSeen: '', trace: '' }] }] } });
+  assert.ok(md.includes('\\\\\\[x\\\\\\](https://evil.example)'), 'every backslash and bracket escaped');
+  assert.doesNotMatch(md, /(^|[^\\])\\\[x/m);
+});
