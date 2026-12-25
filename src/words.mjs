@@ -27,16 +27,17 @@ const foreignParam = (/** @type {string} */ seg, /** @type {Set<string>} */ voca
 /**
  * Lowercase segments of the spec's base path and operation paths: literal words and `{param}` names, and the literal
  * parts of segments with `.` or `:`.
- * @param {{ base?: string, ops?: Array<{ path: string }> }} spec @returns {Set<string>}
+ * @param {{ base?: string, ops?: Array<{ path: string }> }} spec @param {{ parts?: boolean }} [o] parts: false — whole
+ *   segments only, as 0.5.0 had it (for old baselines) @returns {Set<string>}
  */
-export function specVocabulary(spec) {
+export function specVocabulary(spec, o = {}) {
   const out = new Set();
   for (const p of [spec?.base || '', ...(spec?.ops || []).map((o) => o.path)]) {
     for (const seg of String(p).split('/')) {
       if (!seg) continue;
       out.add(seg.toLowerCase());
       // the literal parts of `orders:cancel`, `files:batchGet`, `readme.md` are spec words too ({param} parts are not)
-      if (/[.:]/.test(seg)) for (const x of seg.split(/[.:]/)) if (x && !/[{}]/.test(x)) out.add(x.toLowerCase());
+      if (o.parts !== false && /[.:]/.test(seg)) for (const x of seg.split(/[.:]/)) if (x && !/[{}]/.test(x)) out.add(x.toLowerCase());
     }
   }
   return out;
@@ -87,6 +88,9 @@ export function hideSegment(seg, vocab, first = false, o = {}) {
     // signal, not customer text — the whole segment, or `<risky>.<extension>` (phpinfo.php, config.json); anything
     // else after a risky word is hidden (`admin.{word}`)
     if (RISKY_WORDS.has(low)) return d;
+    // .env.local, .git.old: the risky dot-word stays, the rest is hidden
+    const dm = /^(\.[a-z][\w-]*)\.(.+)$/i.exec(d);
+    if (dm && RISKY_WORDS.has(dm[1].toLowerCase())) return RISKY_EXT.has(dm[2].toLowerCase()) && !/^\.(env|git)$/i.test(dm[1]) ? d : `${dm[1]}.{word}`;
     const rm = /^([^.:]+)\.(.+)$/.exec(d);
     if (rm && RISKY_WORDS.has(rm[1].toLowerCase())) return RISKY_EXT.has(rm[2].toLowerCase()) ? d : `${rm[1]}.{word}`;
   }

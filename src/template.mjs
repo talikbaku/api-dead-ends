@@ -78,11 +78,17 @@ export function templatePath(raw, opt = {}) {
 
 /** A verb after `<id>:` that may stay readable. @param {string} v */
 export function safeVerb(v) {
-  if (!/^[A-Za-z][A-Za-z0-9_-]{0,23}$/.test(v) || isIdSegment(v)) return false;
-  // key and token prefixes, also letter-only ones (sk-proj-abcdef, xoxb-…), and mixed case that switches often
-  if (/^(sk|pk|rk)[-_]|^(xox|akia|asia|ghp_|gho_|ghu_|ghs_|glpat|eyj|aiza|ya29)/i.test(v)) return false;
-  return ((v.match(/[a-z][A-Z]|[A-Z][a-z]/g) || []).length) < 4;
+  // The same rule as the Painless script in adapters/elasticsearch.mjs (a test compares both): ASCII letter first,
+  // ≤ 24 characters of letters, digits, _ and -; not 6+ characters with a digit; no key prefix; fewer than 4
+  // lower→upper humps (getUserById has 3, AbCdEfGh… tokens have more).
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,23}$/.test(v)) return false;
+  if (/\d/.test(v) && v.length >= 6) return false;
+  const lv = v.toLowerCase();
+  if (VERB_PREFIXES.some((x) => lv.startsWith(x))) return false;
+  return (v.match(/[a-z](?=[A-Z])/g) || []).length < 4;
 }
+/** Key and token prefixes that are never a verb (the Painless script has the same list). */
+export const VERB_PREFIXES = ['sk-', 'sk_', 'pk-', 'pk_', 'rk-', 'rk_', 'xox', 'akia', 'asia', 'ghp_', 'gho_', 'ghu_', 'ghs_', 'glpat', 'eyj', 'aiza', 'ya29'];
 
 /** @param {string} s */
 function safeDecode(s) {

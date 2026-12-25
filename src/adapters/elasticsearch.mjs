@@ -4,10 +4,12 @@
 // a full 15-day query hits the proxy timeout; 3-hour windows take 3-10 s each.
 
 import { esRanges, isUnit, knownUnit } from '../duration.mjs';
+import { VERB_PREFIXES } from '../template.mjs';
 
 /** Painless: the same templating as src/template.mjs (simplified: numbers, IDs with digits ≥ 6 chars, '@'; a Google-style
  * `<id>:<verb>` becomes `{id}:verb` when the verb is a plain ASCII word (letters first, ≤ 24 characters, not ID- or token-like:
- * no key prefix such as sk-, xox, AKIA, few case switches), else `{id}`; templatePath checks the verb again). */
+ * no key prefix such as sk-, xox, AKIA — params.verbPrefixes —, fewer than 4 lower→upper humps), else `{id}`;
+ * templatePath checks the verb again with the same rule, safeVerb()). */
 export const NORMALIZE_PAINLESS = `
   def d = doc[params.f];
   if (d.size() == 0) return;
@@ -42,11 +44,11 @@ export const NORMALIZE_PAINLESS = `
       boolean lo = c >= (char) 97 && c <= (char) 122; boolean up = c >= (char) 65 && c <= (char) 90; boolean dg = c >= (char) 48 && c <= (char) 57;
       if (!(lo || up || dg || c == (char) 95 || c == (char) 45)) ok = false;
       if (dg) vdigit = true;
-      if (i > 0) { char p = verb.charAt(i - 1); boolean plo = p >= (char) 97 && p <= (char) 122; boolean pup = p >= (char) 65 && p <= (char) 90; if ((plo && up) || (pup && lo)) sw++; }
+      if (i > 0) { char p = verb.charAt(i - 1); if (p >= (char) 97 && p <= (char) 122 && up) sw++; }
     }
     if (ok && vdigit && verb.length() >= 6) ok = false;
     if (ok && sw >= 4) ok = false;
-    if (ok && (lv.startsWith('sk-') || lv.startsWith('sk_') || lv.startsWith('pk-') || lv.startsWith('pk_') || lv.startsWith('rk_') || lv.startsWith('xox') || lv.startsWith('akia') || lv.startsWith('asia') || lv.startsWith('ghp_') || lv.startsWith('gho_') || lv.startsWith('ghs_') || lv.startsWith('glpat') || lv.startsWith('eyj') || lv.startsWith('aiza') || lv.startsWith('ya29'))) ok = false;
+    if (ok) { for (String x : params.verbPrefixes) { if (lv.startsWith(x)) { ok = false; } } }
     sb.append(ok ? '{id}:' + verb : '{id}');
   }
   String r = sb.length() == 0 ? '/' : sb.toString();
@@ -102,7 +104,7 @@ export function buildQuery(o = {}) {
     size: 0,
     track_total_hits: false,
     query: { bool: { filter, ...(mustNot.length ? { must_not: mustNot } : {}) } },
-    ...(o.rawPath ? {} : { runtime_mappings: { ep_path: { type: 'keyword', script: { source: NORMALIZE_PAINLESS, params: { f: f.path, keep: o.keep ?? [] } } } } }),
+    ...(o.rawPath ? {} : { runtime_mappings: { ep_path: { type: 'keyword', script: { source: NORMALIZE_PAINLESS, params: { f: f.path, keep: o.keep ?? [], verbPrefixes: VERB_PREFIXES } } } } }),
     aggs: {
       ep: {
         composite: {

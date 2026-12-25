@@ -881,3 +881,88 @@ test('merging 20,000 messages stays fast; messageCount kept without texts and su
   assert.equal(errorsAllowList({ endpoints: [{ method: 'GET', path: '/b', messageCount: 5 }] }).endpoints[0].messageCount, 5);
   assert.equal(errorsAllowList({ endpoints: [{ method: 'GET', path: '/b', messageCount: 1e9 }] }).endpoints[0].messageCount, 1e6, 'clamped');
 });
+
+// ---------- round 14 ----------
+
+import { safeVerb, VERB_PREFIXES } from '../src/template.mjs';
+import { NORMALIZE_PAINLESS } from '../src/adapters/elasticsearch.mjs';
+
+/** A line-by-line JS port of the verb block of NORMALIZE_PAINLESS (keep in step with it). */
+function painlessVerb(verb) {
+  const isLo = (c) => c >= 'a' && c <= 'z', isUp = (c) => c >= 'A' && c <= 'Z', isDg = (c) => c >= '0' && c <= '9';
+  const lv = verb.toLowerCase();
+  const v0 = verb.length > 0 ? verb[0] : '0';
+  let ok = verb.length >= 1 && verb.length <= 24 && (isLo(v0) || isUp(v0));
+  let vdigit = false, sw = 0;
+  for (let i = 0; ok && i < verb.length; i++) {
+    const c = verb[i];
+    if (!(isLo(c) || isUp(c) || isDg(c) || c === '_' || c === '-')) ok = false;
+    if (isDg(c)) vdigit = true;
+    if (i > 0 && isLo(verb[i - 1]) && isUp(c)) sw++;
+  }
+  if (ok && vdigit && verb.length >= 6) ok = false;
+  if (ok && sw >= 4) ok = false;
+  if (ok) for (const x of VERB_PREFIXES) if (lv.startsWith(x)) ok = false;
+  return ok;
+}
+
+test('safeVerb and the Painless verb check agree (table + seeded fuzz); real Google verbs are kept by both', () => {
+  // the port follows the script: the same hump rule and the prefix list passed as params
+  assert.ok(NORMALIZE_PAINLESS.includes("if (p >= (char) 97 && p <= (char) 122 && up) sw++;") && NORMALIZE_PAINLESS.includes('params.verbPrefixes') && NORMALIZE_PAINLESS.includes('sw >= 4'));
+  const table = ['cancel', 'batchGet', 'getUserById', 'setIamPolicy', 'testIamPermissions', 'batchCreateUserRoles', 'undeleteAll', 'aBcDeF', 'aBcDe', 'xYzW', 'AbCdEfGhIjKlMnOp',
+    'ghu_abcdef', 'ghu_ab', 'rk-abc', 'ab12', 'abc1', 'ab_1', 'a-b-c', 'sk-proj', 'AKIAABCD', 'eyJhbGc', 'x'.repeat(24), 'x'.repeat(25), 'café', 'abcdef12', 'a1', 'deadBeef', 'abcde1', 'Ab1', 'QxZpLmKz', 'qXzPlMkZ'];
+  for (const v of table) assert.equal(safeVerb(v), painlessVerb(v), v);
+  for (const v of ['getUserById', 'setIamPolicy', 'testIamPermissions', 'batchCreateUserRoles', 'batchGet', 'cancel']) assert.ok(safeVerb(v) && painlessVerb(v), v);
+  for (const v of ['AbCdEfGhIjKlMnOp', 'ghu_abcdef', 'rk-abc', 'sk-proj', 'qXzPlMkZ']) assert.ok(!safeVerb(v) && !painlessVerb(v), v);
+  let seed = 14;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const al = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
+  for (let k = 0; k < 5000; k++) {
+    const pool = k % 3 === 0 ? al.slice(0, 52) : al;
+    let s = ''; const L = 1 + Math.floor(rnd() * 26);
+    for (let i = 0; i < L; i++) s += pool[Math.floor(rnd() * pool.length)];
+    assert.equal(safeVerb(s), painlessVerb(s), s);
+  }
+});
+
+test('baseline: past 64 literal patterns per canonical key, keys are still compared segment by segment', () => {
+  const L = 7, shadow = [];
+  for (let m = 1; m < (1 << L); m++) { const segs = []; for (let b = 0; b < L; b++) segs.push((m >> b) & 1 ? '{word}' : 'known'); shadow.push('GET /docs/' + segs.join('/')); }
+  const run = (path) => /** @type {any} */ ({ shadow: [{ method: 'GET', path, calls: 1 }], endpoints: [] });
+  // the last key (every segment {word}) legitimately covers any hidden route: left out here
+  for (const n of [60, 64, 70, shadow.length - 1]) {
+    const r = compareBaseline(run('/docs/' + Array(L).fill('brandnew').join('/')), { schemaVersion: 2, shadow: shadow.slice(0, n) }, { vocab: new Set() });
+    assert.equal(r.newShadow.length, 1, `${n} keys: a new literal route is caught`);
+  }
+  const r = compareBaseline(run('/docs/' + Array(L).fill('known').join('/').replace(/known$/, 'zzz')), { schemaVersion: 2, shadow }, { vocab: new Set() });
+  assert.equal(r.newShadow.length, 0, 'a key that fits one past the cap is known');
+});
+
+test('old baselines are compared with 0.5.0 vocabulary (whole spec segments): export.csv and items:batchGet do not make export/items spec words', () => {
+  const spec = loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/v1/export.csv': { get: {} }, '/v1/items:batchGet': { post: {} }, '/v1/health': { get: {} } } });
+  const run = (path) => /** @type {any} */ ({ shadow: [{ method: 'GET', path, calls: 1 }], endpoints: [] });
+  const o = { vocab: specVocabulary(spec), legacyVocab: specVocabulary(spec, { parts: false }) };
+  assert.equal(compareBaseline(run('/v1/export/x'), { schemaVersion: 1, shadow: ['GET /v1/{word}/x'] }, o).newShadow.length, 0, '0.5.0 fold baseline');
+  assert.equal(compareBaseline(run('/v1/items/zzq'), { schemaVersion: 1, shadow: ['GET /v1/{word}/{word}'] }, o).newShadow.length, 0, '0.5.0 hide-style baseline');
+  assert.equal(compareBaseline(run('/v1/export/x'), { schemaVersion: 2, shadow: ['GET /v1/{word}/x'] }, o).newShadow.length, 1, 'schema 2: export is a spec word now');
+});
+
+test('a malformed baseline file is refused with a clear message (exit 2)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r14-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:100\n');
+  writeFileSync(join(dir, 's.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} } } }));
+  for (const [i, b] of [{ shadow: 'x' }, { shadow: [null] }, { shadow: [], deprecatedInUse: {} }, { shadow: [], deprecatedInUse: [null] }, [], null].entries()) {
+    writeFileSync(join(dir, `b${i}.json`), JSON.stringify(b));
+    const r = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', `b${i}.json`);
+    assert.equal(r.status, 2, JSON.stringify(b));
+    assert.match(r.stderr, /is not an api-dead-ends baseline file/, JSON.stringify(b));
+  }
+});
+
+test('hide: .env.<x> and .git.<x> keep the risky part and the flag', () => {
+  assert.equal(hideSegment('.env.production-acme', new Set()), '.env.{word}');
+  assert.equal(hideSegment('.git.zzcustomer', new Set()), '.git.{word}');
+  assert.equal(hideSegment('.env.{word}', new Set()), '.env.{word}', 'idempotent');
+  const r = classify(parseUsage('method,path,calls,status\nGET,/app/.env.{word},3,200:3\n'), /** @type {any} */ ({ title: 'S', version: '1', base: '', ops: [] }), { days: 1 });
+  assert.equal(/** @type {any} */ (r.shadow[0]).risky, true);
+});

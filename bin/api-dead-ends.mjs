@@ -787,7 +787,12 @@ try {
     if (v['write-baseline']) await emit(v['write-baseline'], JSON.stringify(makeBaseline(r), null, 2) + '\n');
     if (v.baseline) {
       // a {word} in this run never stands for a spec word: the vocabulary keeps such keys apart
-      const cmp = compareBaseline(r, JSON.parse(await readFile(v.baseline, 'utf8')), { failOn, vocab: specVocabulary(spec) });
+      const bl = JSON.parse(await readFile(v.baseline, 'utf8'));
+      const okList = (/** @type {unknown} */ x) => x === undefined || (Array.isArray(x) && x.every((y) => y != null));
+      if (!bl || typeof bl !== 'object' || !Array.isArray(bl.shadow) || !bl.shadow.every((/** @type {unknown} */ y) => typeof y === 'string')
+        || !okList(bl.deprecatedInUse) || !(bl.deprecatedInUse || []).every((/** @type {any} */ d) => d && typeof d === 'object' && typeof d.key === 'string'))
+        fail(`${v.baseline} is not an api-dead-ends baseline file (from --write-baseline): it needs a "shadow" list of strings.`);
+      const cmp = compareBaseline(r, bl, { failOn, vocab: specVocabulary(spec), legacyVocab: specVocabulary(spec, { parts: false }) });
       for (const s of cmp.newShadow) console.error(`NEW SHADOW: ${s.method} ${s.path} (${s.calls} calls)`);
       for (const e of cmp.depGrowth) console.error(`DEPRECATED GROWTH: ${e.method} ${e.path} (${e.calls} calls)`);
       if (cmp.fail) process.exitCode = 1;

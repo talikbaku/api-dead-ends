@@ -21,15 +21,16 @@ const MAX_MASKS = 64;
 /**
  * @param {ReturnType<typeof import('./classify.mjs').classify>} r
  * @param {any} base
- * @param {{ failOn?: string[], vocab?: Set<string> }} [opt] vocab: the spec's words (a {word} never stands for one of them)
+ * @param {{ failOn?: string[], vocab?: Set<string>, legacyVocab?: Set<string> }} [opt] vocab: the spec's words (a {word} never
+ *   stands for one of them); legacyVocab: the same as 0.5.0 saw it (whole segments only), for baselines before 0.6.0
  */
 export function compareBaseline(r, base, opt = {}) {
   const failOn = new Set(opt.failOn ?? ['new-shadow']);
-  const vocab = opt.vocab ?? new Set();
   // Baselines written before 0.6.0 (schemaVersion < 2): `7:run` was not templated, area names and risky words could
   // be folded into {word}, and a Google-style verb was part of a bare {id}. Their keys are brought to today's form, they
   // are compared with area/risky words as words, and a run's `{id}:verb` may match their bare {id} (one way).
   const legacy = !(Number(base?.schemaVersion) >= BASELINE_SCHEMA);
+  const vocab = (legacy ? opt.legacyVocab : undefined) ?? opt.vocab ?? new Set();
   const known = new Set((base?.shadow ?? []).map((/** @type {unknown} */ b) => (legacy ? upgradeKey(String(b)) : String(b))));
   // 1) Exact, or with every parameter name as {id} (`{order_id}:cancel` = `{id}:cancel`; two verbs must be equal).
   const knownParams = new Set([...known].map((b) => anyParam(b)));
@@ -38,15 +39,15 @@ export function compareBaseline(r, base, opt = {}) {
   // rules: spec words stay, others → {word}, first segment as hide treats it). Two literal segments never meet, so
   // /api/import → /api/export is still new. The cost of hiding: a {word} key also covers a new single-word sibling at
   // that position. Indexed by the canonical (all-hidden) key, then by which positions are literal: linear in practice.
-  /** @type {Map<string, { masks: Map<string, { items: string[][], cache: Map<string, Set<string>> }>, loose: boolean, word: boolean }>} */
+  /** @type {Map<string, { masks: Map<string, { items: string[][], cache: Map<string, Set<string>> }>, over: Array<{ mask: string, lits: string[] }> }>} */
   const index = new Map();
   for (const b of known) {
     const x = segInfo(b, vocab, legacy);
-    const e = index.get(x.canon) || { masks: new Map(), loose: false, word: false }; index.set(x.canon, e);
-    if (x.mask.includes('0')) e.word = true;
+    const e = index.get(x.canon) || { masks: new Map(), over: [] }; index.set(x.canon, e);
     let g = e.masks.get(x.mask);
     if (!g) {
-      if (e.masks.size >= MAX_MASKS) { e.loose = true; continue; }
+      // past the cap: kept as a plain list and compared one by one (slow only for such odd baselines)
+      if (e.masks.size >= MAX_MASKS) { e.over.push({ mask: x.mask, lits: x.lits }); continue; }
       g = { items: [], cache: new Map() }; e.masks.set(x.mask, g);
     }
     g.items.push(x.lits);
@@ -56,7 +57,10 @@ export function compareBaseline(r, base, opt = {}) {
     const e = index.get(x.canon);
     if (!e) return false;
     const kWord = x.mask.includes('0');
-    if (e.loose && (kWord || e.word)) return true;
+    for (const o of e.over) {
+      if (!kWord && !o.mask.includes('0')) continue;
+      if (x.lits.every((l, i) => x.mask[i] !== '1' || o.mask[i] !== '1' || l === o.lits[i])) return true;
+    }
     for (const [maskB, g] of e.masks) {
       if (!kWord && !maskB.includes('0')) continue; // two literal keys: only exact matches (step 1)
       const both = [...x.mask].map((c, i) => (c === '1' && maskB[i] === '1' ? '1' : '0')).join('');

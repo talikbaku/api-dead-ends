@@ -4,6 +4,7 @@
 // 200 characters, one example trace id per message. Only aggregates and short texts leave the cluster.
 
 import { NORMALIZE_PAINLESS } from './elasticsearch.mjs';
+import { VERB_PREFIXES } from '../template.mjs';
 import { templatePath } from '../template.mjs';
 import { cleanText } from '../usage.mjs';
 import { UNSAFE } from '../textsafe.mjs';
@@ -239,7 +240,7 @@ export async function collectErrors(search, o) {
   const top = await search({
     size: 0,
     query: { bool: { filter: [...base, ...(access ? [access] : []), { range: { [o.statusField]: { gte: 500 } } }], must_not: mustNot } },
-    ...(o.rawPath ? {} : { runtime_mappings: { ep_path: { type: 'keyword', script: { source: NORMALIZE_PAINLESS, params: { f: o.pathField, keep: o.keep ?? [] } } } } }),
+    ...(o.rawPath ? {} : { runtime_mappings: { ep_path: { type: 'keyword', script: { source: NORMALIZE_PAINLESS, params: { f: o.pathField, keep: o.keep ?? [], verbPrefixes: VERB_PREFIXES } } } } }),
     aggs: { ep: { terms: { field: pathAgg, size: o.top ?? 5 }, aggs: {
       m: { terms: { field: o.methodField, size: 1 } }, t: { terms: { field: o.traceField, size: 300 } },
       // requests, not records: distinct trace ids (+ records without one)
