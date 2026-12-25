@@ -730,7 +730,7 @@ try {
           const om = ts.omitted.size;
           const wordsNote = wordMode === 'hide' ? ' Words in paths are hidden as {word}, so different routes can merge: pass --spec, or --words fold if you agree to share path words.'
             : wordMode === 'fold' ? ` Words are folded into {word} only where one position holds ${TRAFFIC_MIN_SIBLINGS}+ different words: pass --words hide before sharing report.md / report.html.` : '';
-          console.error(`Note: no --spec — traffic only: ${ts.ops.length} endpoints from the usage table${om ? ` (${om.toLocaleString('en-US')} endpoints (${omReq.toLocaleString('en-US')} requests) left out: only ${ts.ops.length} are kept — endpoints with 5xx first, then new ones, then the busiest; their requests still count in the totals)` : ''}. Errors, durations and changes are reported; undocumented and not-called endpoints need a spec.${wordsNote}`);
+          console.error(`Note: no --spec — traffic only: ${ts.ops.length} endpoints from the usage table${om ? ` (${om.toLocaleString('en-US')} endpoints (${omReq.toLocaleString('en-US')} requests) left out: only ${ts.ops.length} are kept — endpoints with 5xx first, then new ones (at most 10% of the cap), then the busiest; their requests still count in the totals)` : ''}. Errors, durations and changes are reported; undocumented and not-called endpoints need a spec.${wordsNote}`);
         };
       }
       if (!rspec) throw new Error('no spec');

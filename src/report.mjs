@@ -23,7 +23,8 @@ export function toJson(r, extra = {}) {
       window: { ...r.window, excludedToday: extra.excludedToday || null },
       endpoints: r.endpoints.map(fix),
       shadow: r.shadow.map(fix),
-      noise: r.noise.map(fix),
+      // --words hide: noise paths are not folded (scanner paths stay recognisable), so only counts leave
+      noise: /** @type {any} */ (r.api).words === 'hide' ? r.noise.map(({ path, ...x }) => fix(x)) : r.noise.map(fix), // eslint-disable-line no-unused-vars
       serverErrors: r.serverErrors.map(brief),
       errorsBelow: r.errorsBelow.map(brief),
       clientErrors: r.clientErrors.map(fix),
@@ -86,7 +87,7 @@ export function toMarkdown(r, opt = {}) {
     const aside = [t.noise ? `${pl(t.noise, 'noise pair')}, ${pl(t.noiseRequests || 0, 'request')} set aside` : '', om ? `${pl(om, 'endpoint')}, ${pl(omReq, 'request')} left out` : ''].filter(Boolean);
     L.push(`- ${n(t.requests)} requests in ${pl(t.rows, 'method+path pair')} (${pl(t.operations, 'endpoint')}${aside.length ? `; ${aside.join('; ')}` : ''}) in ${winTxt}${r.window.from ? `, ${day(r.window.from)} – ${day(r.window.to)}` : ''}${t.rare ? `; ${t.rare} rare` : ''}.`, '');
     L.push(`> **Traffic only, no spec.** The endpoints come from the usage table itself, so this report shows errors, durations and changes, but cannot say which endpoints are undocumented or not called. Pass \`--spec\` (or build one with \`spec from-routes\`) for those.${words === 'hide' ? ` Path words are hidden, so different routes may be merged (\`/api/orders\` and \`/api/carts\` both become \`/api/{word}\`); pass a spec or ${surface === 'mcp' ? 'words "fold"' : '`--words fold`'} to keep them apart.` : ''}`, '');
-    if (om) L.push(`> **${pl(om, 'endpoint')} (${pl(omReq, 'request')}) left out**: a report without a spec keeps ${n(t.operations)} endpoints — those with 5xx first, then new ones (seen only on the last day), then the busiest. Their requests count in the totals above. Thousands of distinct paths usually mean IDs or words that were not folded.`, '');
+    if (om) L.push(`> **${pl(om, 'endpoint')} (${pl(omReq, 'request')}) left out**: a report without a spec keeps ${n(t.operations)} endpoints — those with 5xx first, then new ones (seen only on the last day; at most 10% of the cap), then the busiest. Their requests count in the totals above. Thousands of distinct paths usually mean IDs or words that were not folded.`, '');
   } else {
     L.push(`- **${pl(t.shadow, 'undocumented endpoint')}** called (not in the spec)${r.shadow.some((x) => RISKY.test(x.path)) ? ' — **includes debug/admin paths**' : ''}${t.ambiguous ? `; plus ${t.ambiguous} path${t.ambiguous === 1 ? '' : 's'} that may be separate routes (see the hint below)` : ''}.`);
     L.push(`- **${pl(t.not_seen, 'endpoint')} not called** in ${winTxt}${t.rare ? `, ${t.rare} rare` : ''}${t.deprecated_in_use ? `, ${t.deprecated_in_use} deprecated but still called` : ''}. Confidence: **${r.window.confidence}**.`);

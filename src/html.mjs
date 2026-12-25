@@ -21,7 +21,7 @@ const STR = {
   noSpec: 'traffic only, no spec', noSpecNote: 'Traffic only, no spec: the endpoints come from the usage table, so undocumented and not-called endpoints are not shown. Pass --spec for those.',
   wordsHidden: 'Path words are hidden, so different routes may be merged (/api/orders and /api/carts both become /api/{word}); pass a spec or --words fold to keep them apart.',
   wordsHiddenMcp: 'Path words are hidden, so different routes may be merged (/api/orders and /api/carts both become /api/{word}); pass a spec or words "fold" to keep them apart.',
-  leftOut: 'left out', endpoints: 'endpoints', leftOutNote: 'kept: endpoints with 5xx first, then new ones (seen only on the last day), then the busiest; the requests of the others count in the totals.',
+  leftOut: 'left out', endpoints: 'endpoints', leftOutNote: 'kept: endpoints with 5xx first, then new ones (seen only on the last day; at most 10% of the cap), then the busiest; the requests of the others count in the totals.',
   firstJump: 'First hour with a jump', shape: 'Shape', burst: 'burst in one hour, not a trend',
   hourNote: 'Hours are the finest step of an hourly table: a burst of a few seconds shows as a jump in its hour. Burst = at least 80% of today\'s 5xx in one hour and the next hour quiet again. Minutes come from the error texts (--errors), when given.',
   doubled: 'Two records per failed request? In the last hour before the export, 5xx records outnumbered distinct trace ids: 5xx counts in the usage table may be about doubled. Fetch again with --access-filter so each request is counted once.',

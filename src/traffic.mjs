@@ -29,8 +29,10 @@ export function noSpecWordsNote(mode = 'hide', surface = 'mcp') {
 /** An empty spec: what words are folded against before the operations are built. */
 export const EMPTY_SPEC = Object.freeze({ title: '', version: '', base: '', ops: [], generated: true });
 
-/** At most this many endpoints in a spec built from traffic: endpoints with 5xx first, then new ones, then the busiest. */
+/** At most this many endpoints in a spec built from traffic: endpoints with 5xx first, then new ones (at most 10% of the cap), then the busiest. */
 export const TRAFFIC_MAX_ENDPOINTS = 5000;
+/** Share of the cap that new endpoints (seen only on the last day or hour) can take ahead of the busiest. */
+export const NEW_SHARE = 0.1;
 
 /**
  * @param {Array<{ method: string, path: string, calls?: number, status?: Map<string, number>, day?: string, hour?: string }>} rows usage rows (after word folding)
@@ -65,7 +67,12 @@ export function specFromTraffic(rows, opt = {}) {
   /** @type {Set<string>} */
   const omitted = new Set();
   if (list.length > max) {
-    list.sort((a, b) => (b.e5 > 0 ? 1 : 0) - (a.e5 > 0 ? 1 : 0) || isNew(b) - isNew(a) || b.e5 - a.e5 || b.calls - a.calls);
+    // new endpoints get at most 10% of the cap (the busiest of them): thousands of one-off paths on the last day
+    // (IDs that were not folded) must not push out the endpoints that carry the traffic
+    const quota = Math.max(1, Math.floor(max * NEW_SHARE));
+    const promoted = new Set(list.filter((x) => isNew(x)).sort((a, b) => b.calls - a.calls).slice(0, quota));
+    const pr = (/** @type {any} */ x) => (promoted.has(x) ? 1 : 0);
+    list.sort((a, b) => (b.e5 > 0 ? 1 : 0) - (a.e5 > 0 ? 1 : 0) || pr(b) - pr(a) || b.e5 - a.e5 || b.calls - a.calls);
     for (const x of list.slice(max)) omitted.add(`${x.method} ${x.path}`);
     list = list.slice(0, max);
   }

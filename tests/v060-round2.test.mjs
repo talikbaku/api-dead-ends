@@ -93,6 +93,21 @@ test('cap: CLI terminal summary and MCP say "N endpoints (M requests) left out"'
   assert.equal(d.totals.requests, 10020);
 });
 
+test('cap: new endpoints take at most 10% of the cap; 6,000 one-off new paths do not push out the busiest', () => {
+  let csv = 'method,path,calls,status,day\n';
+  for (let i = 0; i < 100; i++) for (const d of ['2026-03-01', '2026-03-02']) csv += `GET,/api/busy${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))},500,200:500,${d}\n`;
+  for (let i = 0; i < 6000; i++) csv += `GET,/api/new/n${i},1,200:1,2026-03-02\n`;
+  const rows = parseUsage(csv, { daily: true });
+  const spec = specFromTraffic(rows, { max: 1000 });
+  const kept = new Set(spec.ops.map((o) => o.path));
+  assert.equal(spec.ops.length, 1000);
+  assert.equal([...kept].filter((p) => p.startsWith('/api/busy')).length, 100, 'every busy endpoint survives');
+  assert.equal([...kept].filter((p) => p.startsWith('/api/new/')).length, 900);
+  const small = specFromTraffic(rows, { max: 150 });
+  assert.equal(small.ops.filter((o) => o.path.startsWith('/api/busy')).length, 100, 'busy first once the 10% quota (15) is used');
+  assert.equal(small.ops.filter((o) => o.path.startsWith('/api/new/')).length, 50);
+});
+
 // ---------- C3: duration unit ----------
 
 test('guessUnit: seconds only for the timeout shape (median close to the max), otherwise ask', () => {
@@ -134,7 +149,12 @@ test('no spec and hidden words: the reports say routes may merge, report.json ke
   assert.match(md, /Traffic only, no spec\..*Path words are hidden, so different routes may be merged.*pass a spec or `--words fold`/);
   assert.doesNotMatch(md, /wp-login/, 'noise: counts only');
   assert.match(md, /scanners and infra paths:\*\* 1 pair, 9 requests\.\n/);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8')).api.words, 'hide');
+  const rj = JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8'));
+  assert.equal(rj.api.words, 'hide');
+  assert.equal(rj.noise.length, 1);
+  assert.equal(rj.noise[0].calls, 9);
+  assert.equal('path' in rj.noise[0], false, 'report.json noise: counts only');
+  assert.doesNotMatch(JSON.stringify(rj), /wp-login/);
   const html = readFileSync(join(dir, 'rep', 'report.html'), 'utf8');
   assert.match(html, /"words":"hide","surface":"cli"/);
   assert.ok(html.includes("D.api.words === 'hide' ? ' ' + (D.api.surface === 'mcp' ? S.wordsHiddenMcp : S.wordsHidden)"));
