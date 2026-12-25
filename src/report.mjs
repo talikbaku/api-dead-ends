@@ -134,7 +134,7 @@ export function toMarkdown(r, opt = {}) {
   if (opt.errors?.endpoints?.length) {
     L.push('## Error texts', '', String(opt.errors.note || '').replace(UNSAFE, ' ').slice(0, 2000).replace(/[\\|`*_<>#\[\]]/g, (c) => `\\${c}`), '');
     const dr = opt.errors.doubleRecords;
-    if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: fetch again with \`--access-filter\` so each request is counted once.`, '');
+    if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: ${dr.accessFilter ? 'check that the filter matches exactly one record per request.' : 'fetch again with \`--access-filter\` so each request is counted once.'}`, '');
     for (const e of opt.errors.endpoints) {
       const pk = peakText(peakWindow(e.timeline));
       L.push(`### ${txt(e.method)} ${code(e.op || e.path)}${e.op && e.op !== e.path ? ` (logged as ${code(e.path)})` : ''} — ${n(Number(e.errors5xx) || 0)} × 5xx`, '', ...(pk ? [`${txt(pk)}.`, ''] : []));

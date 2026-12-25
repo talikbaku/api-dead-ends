@@ -103,7 +103,7 @@ function basisOf(b, hideServices) {
     distinct5xx: bool(b.distinct5xx), doubled: bool(b.doubled), doubleCheck: bool(b.doubleCheck), accessFilter: bool(b.accessFilter),
     level: ['error', 'warn', 'any', 'pattern'].includes(b.level) ? b.level : undefined,
     levelField: lf && hideServices && !LEVEL_FIELDS.has(lf.toLowerCase()) ? 'level' : lf,
-    ...(hideServices ? { serviceCount: services.length + Math.max(0, dropped) || count }
+    ...(hideServices ? { serviceCount: Math.min(50, services.length + dropped) || count }
       : { services: services.length ? services : undefined, servicesNotShown: dropped > 0 ? dropped : undefined, serviceCount: !services.length && !dropped ? count : undefined }),
     tracesPerEndpoint: int1(b.tracesPerEndpoint, 10000),
     hours: int1(b.hours, 24 * 366),
@@ -130,8 +130,8 @@ export function errorsNote(x, o = {}) {
   const nd = eps.filter((/** @type {any} */ e) => e.errors5xx < e.records5xx).length;
   // two signals, kept apart: twins (two records of one request seen in the traces) and the double-record check
   // (5xx records vs distinct trace ids over the last hour; it still fires when --access-filter did not help)
-  const twinsSeen = b.doubled ?? (nd > 0 || !!x.twinTraces);
-  const check = b.doubleCheck ?? !!x.doubleRecords?.doubled;
+  const twinsSeen = b.doubled === true || nd > 0 || !!x.twinTraces;
+  const check = b.doubleCheck === true || !!x.doubleRecords?.doubled;
   const doubled = twinsSeen || check;
   const why = x.basis ? 'two records per failed request' : 'some failed requests had two records';
   const distinctAll = nd && nd === eps.length;
@@ -140,15 +140,17 @@ export function errorsNote(x, o = {}) {
       : distinctAll ? `5xx here = distinct trace ids (${why}).`
         : nd ? `5xx here = distinct trace ids for ${n(nd)} of ${n(eps.length)} endpoints (${why}), 5xx records for the others.`
           : !eps.length && b.distinct5xx ? `5xx here = distinct trace ids (${why}).`
-            : doubled ? '5xx here = 5xx records; with two records per request these counts may be about doubled too.' : '5xx here = 5xx records.';
+            : doubled ? '5xx here = 5xx records; with two records per request these counts and the Server errors table may be about doubled.' : '5xx here = 5xx records.';
+  const saidDoubled = /may be about doubled/.test(basis5xx);
   const tw = Number(x.twinTraces) || 0;
+  // the "5xx here" sentence first: it is what a reader (or an agent with a short budget) needs
   return [
+    basis5xx,
     `Error records in the same traces as the 5xx responses${hours ? `, last ${hours} h` : ''}${b.tracesPerEndpoint ? ` (up to ${n(b.tracesPerEndpoint)} traces per endpoint)` : ''}${lvl || svc ? `; ${[lvl, svc].filter(Boolean).join(', ')}` : ''}.`,
     'A trace id that unrelated requests share (a resent request id) is skipped, so one request\'s error never lands on another.',
     tw ? `Where a failed request was logged twice (an access record and an application record with one trace id), it was read once: ${n(tw)} trace id${tw === 1 ? '' : 's'}.` : '',
-    basis5xx,
     `These counts cover ${hours ? `the last ${hours} h` : 'the export window of the error texts'}, so they can differ from the Server errors table, which covers the report window.`,
-    doubled && !b.accessFilter ? 'The Server errors table counts records, so with two records per request it may be about doubled.' : '',
+    doubled && !b.accessFilter && !saidDoubled ? 'The Server errors table counts records, so with two records per request it may be about doubled.' : '',
     'Digits, UUIDs, e-mails and secret-looking values are masked.',
     o.includeTexts ? 'Masking is a safety net: read errors.json before you share a report with these texts.' : '',
   ].filter(Boolean).join(' ');
@@ -239,5 +241,8 @@ export function dataOnlyReport(r, extra = {}, opt = {}) {
     ...(extra.folded?.length ? { folded: extra.folded } : {}),
     ...(extra.toolVersion ? { tool: { name: 'api-dead-ends', version: extra.toolVersion } } : {}),
   };
-  return envelope('report', data, opt);
+  const env = envelope('report', data, opt);
+  // the error-text note is built only from validated fields: kept whole (clean() cuts free text at 300 characters)
+  if (env.data.errors && data.errors?.note) env.data.errors.note = stripUnsafe(data.errors.note, 2000);
+  return env;
 }

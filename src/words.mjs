@@ -34,6 +34,25 @@ export function specVocabulary(spec) {
   return out;
 }
 
+/** File extensions kept after a hidden word (`/{word}.json`). */
+const COMMON_EXT = new Set(['json', 'xml', 'csv', 'txt', 'html', 'htm', 'pdf', 'xlsx', 'xls', 'zip', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'js', 'css', 'map', 'yaml', 'yml', 'md', 'ics', 'rss', 'atom']);
+
+/**
+ * --words hide for a segment with dots or colons (`report.pdf`, `orders:cancel`): each word part not in the spec's
+ * vocabulary becomes {word}; after a dot a common file extension is kept, after a colon (a custom verb) only a spec
+ * word. A whole segment that is a spec literal stays. Other segments: unchanged (returned as is).
+ * @param {string} seg @param {Set<string>} vocab @returns {string}
+ */
+export function hideInSegment(seg, vocab) {
+  if (!/[.:]/.test(seg) || vocab.has(seg.toLowerCase())) return seg;
+  const parts = seg.split(/([.:])/);
+  return parts.map((t, k) => {
+    if (k % 2 === 1 || !t || !WORD.test(t) || vocab.has(t.toLowerCase())) return t;
+    if (k > 0 && parts[k - 1] === '.' && COMMON_EXT.has(t.toLowerCase())) return t;
+    return '{word}';
+  }).join('');
+}
+
 /**
  * Replace words that are not in the vocabulary with {word}, and parameter names that are not in the spec with {id}
  * (a `{name}` from Datadog APM can carry any text). The first segment is kept (it names the area: /api, /admin).
@@ -45,7 +64,8 @@ export function maskWords(path, vocab) {
     if (!seg) return seg;
     if (first) { first = false; return seg; }
     if (foreignParam(seg, vocab)) return '{id}';
-    return WORD.test(seg) && !vocab.has(seg.toLowerCase()) ? '{word}' : seg;
+    if (WORD.test(seg)) return vocab.has(seg.toLowerCase()) ? seg : '{word}';
+    return hideInSegment(seg, vocab);
   }).join('/');
 }
 
@@ -78,6 +98,8 @@ export function foldWords(rows, spec, opt = {}) {
   const mark = new Set();
   /** @type {Set<string>} "row index #segment" of a foreign `{name}` to replace with {id} (hide only) */
   const idMark = new Set();
+  /** @type {Map<string, string>} "row index #segment" → the segment with its word parts hidden (dots, colons; hide only) */
+  const partMark = new Map();
   if (mode === 'hide') {
     segs.forEach((s, i) => {
       if (!s) return;
@@ -87,6 +109,7 @@ export function foldWords(rows, spec, opt = {}) {
         if (first) { first = false; return; }
         if (foreignParam(seg, vocab)) idMark.add(`${i}#${j}`);
         else if (isWord(seg)) mark.add(`${i}#${j}`);
+        else { const h = hideInSegment(seg, vocab); if (h !== seg) partMark.set(`${i}#${j}`, h); }
       });
     });
   } else {
@@ -105,7 +128,7 @@ export function foldWords(rows, spec, opt = {}) {
     });
     for (const g of groups.values()) if (g.values.size >= MIN) for (const [i, j] of g.members) mark.add(`${i}#${j}`);
   }
-  if (!mark.size && !idMark.size) return { rows, folded: [] };
+  if (!mark.size && !idMark.size && !partMark.size) return { rows, folded: [] };
 
   /** @type {Map<string, any>} */
   const acc = new Map();
@@ -115,8 +138,8 @@ export function foldWords(rows, spec, opt = {}) {
     let path = r.path;
     const s = segs[i];
     if (s && s.some((_, j) => idMark.has(`${i}#${j}`))) path = s.map((seg, j) => (idMark.has(`${i}#${j}`) ? '{id}' : seg)).join('/');
-    if (s && s.some((_, j) => mark.has(`${i}#${j}`))) {
-      path = path.split('/').map((seg, j) => (mark.has(`${i}#${j}`) ? '{word}' : seg)).join('/');
+    if (s && s.some((_, j) => mark.has(`${i}#${j}`) || partMark.has(`${i}#${j}`))) {
+      path = path.split('/').map((seg, j) => (mark.has(`${i}#${j}`) ? '{word}' : partMark.get(`${i}#${j}`) ?? seg)).join('/');
       const pk = `${r.method} ${path}`;
       const p = pats.get(pk) || { method: r.method, pattern: path, paths: new Set(), calls: 0 };
       p.paths.add(r.path);

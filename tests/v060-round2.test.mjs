@@ -504,7 +504,7 @@ test('error-text note: built from validated data (window, traces, level, service
   assert.doesNotMatch(h.note, /read errors\.json/);
   // an old file without basis: what can be derived
   const old = errorsAllowList({ since: 'last 6 h', endpoints: [{ method: 'GET', path: '/a', errors5xx: 3, records5xx: 6 }] });
-  assert.match(old.note, /last 6 h\. .*5xx here = distinct trace ids/);
+  assert.match(old.note, /^5xx here = distinct trace ids.*last 6 h\./, 'the 5xx sentence comes first');
   assert.equal(errorsNote({ endpoints: [] }).includes('5xx here = 5xx records'), true);
   assert.equal(errorsAllowList({ endpoints: [], basis: { level: 'evil', hours: 'x', services: 'a' } }).basis, undefined);
 });
@@ -576,10 +576,15 @@ test('report.md prints notes up to 2,000 characters', () => {
 test('error-text note: doubled records counted as records (no filter) say the counts may be doubled too', () => {
   const ep = { method: 'GET', path: '/a', errors5xx: 8, records5xx: 8 };
   const fg = errorsAllowList({ basis: { doubled: false, doubleCheck: true, accessFilter: false, distinct5xx: false }, endpoints: [ep] });
-  assert.match(fg.note, /5xx here = 5xx records; with two records per request these counts may be about doubled too\./);
-  assert.match(fg.note, /Server errors table counts records/);
+  assert.match(fg.note, /^5xx here = 5xx records; with two records per request these counts and the Server errors table may be about doubled\./);
+  assert.equal((fg.note.match(/may be about doubled/g) || []).length, 1, 'said once');
   const fh = errorsAllowList({ doubleRecords: { doubled: true, records5xx: 10, traces: 5 }, endpoints: [ep] });
-  assert.match(fh.note, /may be about doubled too/);
+  assert.equal((fh.note.match(/may be about doubled/g) || []).length, 1);
+  // doubleCheck false in basis but the file's check fired: never "one per request"
+  const fo = errorsAllowList({ basis: { doubleCheck: false, accessFilter: true }, doubleRecords: { doubled: true, accessFilter: true }, endpoints: [ep] });
+  assert.doesNotMatch(fo.note, /one per request/);
+  assert.match(fo.note, /check the filter/);
+  assert.equal((fo.note.match(/may be about doubled/g) || []).length, 1);
 });
 
 test('allow-list is idempotent: a second pass keeps "N services" and "and N more"', () => {
@@ -595,4 +600,37 @@ test('allow-list is idempotent: a second pass keeps "N services" and "and N more
 test('report.html: the double-record warning does not tell you to add a filter you already used', () => {
   const html = toHtml(classify([], { title: 't', version: '1', base: '', ops: [] }), {});
   assert.ok(html.includes('(D.errors.doubleRecords.accessFilter ? S.doubledFilter : S.doubled)') && html.includes('even with --access-filter'));
+});
+
+test('round 9: agent JSON keeps the whole note; md warning with a filter; hidden service count survives; words inside dotted and colon segments', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r9-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:50|500:50\nGET,/api/v1/zzdotword.json,40,200:40\nPOST,/api/zzcolonword:run,30,200:30\nGET,/api/v1/qqreport.pdf,20,200:20\n');
+  writeFileSync(join(dir, 'e.json'), JSON.stringify({ since: 'last 24 h', doubleRecords: { doubled: true, accessFilter: true, records5xx: 10, traces: 5, ratio: 2 },
+    basis: { doubled: false, doubleCheck: true, accessFilter: true, level: 'error', levelField: 'log.level', services: ['a1', 'b2', 'c3'], tracesPerEndpoint: 300, hours: 24 },
+    endpoints: [{ method: 'GET', path: '/api/v1/zzerrword.json', errors5xx: 10, records5xx: 10, messages: [{ text: 'x', count: 10 }] }] }));
+  writeFileSync(join(dir, 's.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} } } }));
+  for (const spec of [[], ['--spec', 's.json']]) {
+    const r = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--errors', 'e.json', '--data-only', '--out', 'rep', ...spec);
+    assert.equal(r.status, 0, r.stderr);
+    const agent = readFileSync(join(dir, 'rep', 'report.agent.json'), 'utf8');
+    assert.match(JSON.parse(agent).data.errors.note, /check the filter/, 'the note is not cut at 300 characters');
+    const md = readFileSync(join(dir, 'rep', 'report.md'), 'utf8');
+    assert.match(md, /even with --access-filter\. 5xx counts in the usage table may be about doubled: check that the filter matches exactly one record per request\./);
+    const all = [r.stdout, r.stderr, agent, md, ...['report.json', 'report.html'].map((f) => readFileSync(join(dir, 'rep', f), 'utf8'))].join('\n');
+    for (const w of ['zzdotword', 'zzcolonword', 'qqreport', 'zzerrword']) assert.ok(!all.includes(w), `${spec.join(' ') || 'no spec'}: ${w}`);
+    assert.ok(all.includes('{word}.json'), 'a common extension is kept');
+    assert.ok(all.includes('{word}:{word}') || all.includes('%7Bword%7D'), 'a colon verb not in the spec is hidden');
+  }
+  assert.match(errorsAllowList(errorsAllowList({ basis: { level: 'error', services: Array.from({ length: 12 }, (_, i) => `s${i}`) }, endpoints: [] }, { hideServices: true }), { hideServices: true }).note, /12 services/);
+});
+
+import { hideInSegment } from '../src/words.mjs';
+test('hideInSegment: word parts hidden, common extensions and spec words kept', () => {
+  const vocab = new Set(['orders:cancel', 'run', 'export']);
+  assert.equal(hideInSegment('zzdotword.json', vocab), '{word}.json');
+  assert.equal(hideInSegment('zzcolonword:run', vocab), '{word}:run', 'a verb in the spec stays');
+  assert.equal(hideInSegment('zzcolonword:wipe', vocab), '{word}:{word}');
+  assert.equal(hideInSegment('orders:cancel', vocab), 'orders:cancel', 'a spec literal stays whole');
+  assert.equal(hideInSegment('export.zzext', vocab), 'export.{word}');
+  assert.equal(hideInSegment('v1.2', vocab), 'v1.2');
 });
