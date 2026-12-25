@@ -72,8 +72,9 @@ test('cap: the requests of the endpoints left out count in the totals, in every 
   assert.match(html, /"omittedEndpoints":1,"omittedRequests":80/);
   assert.match(html, /"om":80/);
   assert.match(html, /"om":40/, 'each window carries its own left-out requests');
-  assert.ok(html.includes("D.api.omittedEndpoints ? ' · ' + fmt(D.api.omittedEndpoints) + ' ' + S.endpoints + ' (' + fmt(W().om)"), 'subtitle follows the window');
-  assert.ok(html.includes("D.api.omittedEndpoints ? el('div', { class: 'desc' }") && html.includes("' (' + fmt(w.om) + ' '"), 'overview no-spec card');
+  assert.ok(html.includes("(W().oe ? ' · ' + fmt(W().oe) + ' ' + S.endpoints + ' (' + fmt(W().om)"), 'subtitle follows the window');
+  assert.match(html, /"om":40,"oe":1/);
+  assert.ok(html.includes("w.oe ? el('div', { class: 'desc' }") && html.includes("' (' + fmt(w.om) + ' '"), 'overview no-spec card');
 });
 
 test('cap: CLI terminal summary and MCP say "N endpoints (M requests) left out"', async () => {
@@ -84,8 +85,9 @@ test('cap: CLI terminal summary and MCP say "N endpoints (M requests) left out"'
   writeFileSync(join(dir, 'u.csv'), csv);
   const a = cli(dir, 'report', '--usage', 'u.csv', '--days', '7', '--out', 'rep');
   assert.equal(a.status, 0, a.stderr);
-  assert.match(a.stderr, /\(10 endpoints \(20 requests\) left out: only 5000 are kept/);
-  assert.match(a.stderr, /5000 endpoints; 10 endpoints \(20 requests\) left out \(traffic only, no spec\)/);
+  assert.match(a.stderr, /\(10 endpoints \(20 requests\) left out: at most 5,000 are kept/);
+  assert.match(a.stderr, /5,000 endpoints \(traffic only, no spec\), 10 endpoints \(20 requests\) left out: server errors/);
+  assert.doesNotMatch(a.stderr, /\b1 endpoints\b|\b5000\b/);
   const res = await mcp(dir, [{ name: 'analyze_usage', arguments: { usage: 'u.csv', days: 7, words: 'fold' } }]);
   const d = res[1].structuredContent.data;
   assert.equal(d.omittedEndpoints, 10);
@@ -122,22 +124,72 @@ test('guessUnit: seconds only for the timeout shape (median close to the max), o
 const SLUGS = ['north-bakery', 'blue-kiosk', 'tiny-garden', 'river-books', 'cozy-lamps'];
 const SLUG_CSV = 'method,path,calls,status\n' + SLUGS.map((s) => `GET,/api/shops/${s}/orders,200,200:150|500:50`).join('\n') + '\nGET,/wp-login.php,9,404:9\n';
 
-test('--data-only --out: only the agent JSON hides words; report.md / report.json / report.html keep fold', () => {
+// a spec with one route, undocumented paths with customer words, a deprecated route, a scanner path; per-day rows
+const LEAK_SPEC = JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} }, '/api/legacy': { get: { deprecated: true } } } });
+const LEAK_CSV = 'method,path,calls,status,day\n' + ['2026-03-01', '2026-03-02'].flatMap((d) => [
+  ...SLUGS.map((s) => `GET,/api/shops/${s}/orders,200,200:150|500:50,${d}`), `GET,/api/orders,500,200:500,${d}`, `GET,/api/legacy,30,200:30,${d}`,
+  `GET,/wp-login.php,9,404:9,${d}`, `OPTIONS,/api/shops/north-bakery/orders,5,204:5,${d}`]).join('\n') + '\n';
+
+test('--data-only without --words hides words in EVERY output: stdout, stderr, report.md/json/html, agent JSON, baseline lines', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ade-r2-'));
-  writeFileSync(join(dir, 'u.csv'), SLUG_CSV);
-  const a = cli(dir, 'report', '--usage', 'u.csv', '--days', '7', '--data-only', '--out', 'rep');
-  assert.equal(a.status, 0, a.stderr);
-  const md = readFileSync(join(dir, 'rep', 'report.md'), 'utf8');
-  assert.ok(md.includes('north-bakery'), 'report.md: fold (5 words < 20)');
-  assert.equal(JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8')).api.words, 'fold');
-  assert.ok(readFileSync(join(dir, 'rep', 'report.html'), 'utf8').includes('north-bakery'));
-  const agent = readFileSync(join(dir, 'rep', 'report.agent.json'), 'utf8');
-  for (const s of SLUGS) assert.ok(!agent.includes(s), s);
-  assert.equal(JSON.parse(agent).data.api.words, 'hide');
+  writeFileSync(join(dir, 'u.csv'), LEAK_CSV);
+  writeFileSync(join(dir, 's.json'), LEAK_SPEC);
+  writeFileSync(join(dir, 'empty-base.json'), JSON.stringify({ schemaVersion: 1, shadow: [], deprecatedInUse: [] }));
+  const words = [...SLUGS, 'wp-login'];
+  for (const spec of [[], ['--spec', 's.json']]) {
+    const base = spec.length ? ['--baseline', 'empty-base.json', '--fail-on', 'new-shadow,deprecated-growth'] : [];
+    for (const out of [['--out', 'rep'], ['--out', '-'], ['--json']]) {
+      const r = cli(dir, 'report', '--usage', 'u.csv', '--include-today', '--data-only', ...out, ...spec, ...base);
+      const where = `${spec.join(' ') || 'no spec'} ${out.join(' ')}`;
+      assert.ok(r.status === 0 || r.status === 1, r.stderr);
+      if (spec.length) assert.match(r.stderr, /NEW SHADOW: GET \/api\/\{word\}/, where);
+      for (const w of words) {
+        assert.ok(!r.stdout.includes(w), `stdout ${where}: ${w}`);
+        assert.ok(!r.stderr.includes(w), `stderr ${where}: ${w}`);
+      }
+      if (out[1] === 'rep') for (const f of ['report.md', 'report.json', 'report.html', 'report.agent.json']) {
+        const txt = readFileSync(join(dir, 'rep', f), 'utf8');
+        for (const w of words) assert.ok(!txt.includes(w), `${f} ${where}: ${w}`);
+      }
+    }
+  }
   // an explicit --words applies to every output
-  const b = cli(dir, 'report', '--usage', 'u.csv', '--days', '7', '--data-only', '--words', 'hide', '--out', 'rep2');
+  const b = cli(dir, 'report', '--usage', 'u.csv', '--data-only', '--words', 'show', '--out', 'rep2');
   assert.equal(b.status, 0, b.stderr);
-  assert.ok(!readFileSync(join(dir, 'rep2', 'report.md'), 'utf8').includes('north-bakery'));
+  assert.ok(readFileSync(join(dir, 'rep2', 'report.md'), 'utf8').includes('north-bakery'));
+  assert.ok(readFileSync(join(dir, 'rep2', 'report.agent.json'), 'utf8').includes('north-bakery'));
+});
+
+test('baseline: one written without --data-only (fold, words kept) gives no false NEW SHADOW in a --data-only (hide) run', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r2-'));
+  writeFileSync(join(dir, 'u.csv'), LEAK_CSV);
+  writeFileSync(join(dir, 's.json'), LEAK_SPEC);
+  const w = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--words', 'show', '--write-baseline', 'base.json', '--out', 'r0');
+  assert.equal(w.status, 0, w.stderr);
+  assert.ok(readFileSync(join(dir, 'base.json'), 'utf8').includes('north-bakery'), 'the baseline keeps the literal words');
+  const r = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--data-only', '--json', '--baseline', 'base.json');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /NEW SHADOW/);
+  // a baseline written under --data-only stores hidden words, and matches itself
+  const h = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--data-only', '--json', '--write-baseline', 'hidden.json');
+  assert.equal(h.status, 0, h.stderr);
+  assert.ok(!readFileSync(join(dir, 'hidden.json'), 'utf8').includes('north-bakery'));
+  assert.doesNotMatch(cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--data-only', '--json', '--baseline', 'hidden.json').stderr, /NEW SHADOW/);
+});
+
+test('noise gets no per-day series: scanner paths and words reach none of report.json, report.html, report.md (also MCP write_report)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r2-'));
+  writeFileSync(join(dir, 'u.csv'), LEAK_CSV);
+  const a = cli(dir, 'report', '--usage', 'u.csv', '--include-today', '--words', 'hide', '--out', 'rep');
+  assert.equal(a.status, 0, a.stderr);
+  const j = JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8'));
+  assert.ok(Object.keys(j.perDay.endpoints).length > 0);
+  assert.ok(!Object.keys(j.perDay.endpoints).some((k) => k.startsWith('OPTIONS') || k.includes('wp-login')));
+  await mcp(dir, [{ name: 'write_report', arguments: { usage: 'u.csv', out: '.api-dead-ends/r', includeToday: true } }]);
+  for (const d of [join(dir, 'rep'), join(dir, '.api-dead-ends', 'r')]) for (const f of ['report.md', 'report.json', 'report.html']) {
+    const txt = readFileSync(join(d, f), 'utf8');
+    for (const w of [...SLUGS, 'wp-login']) assert.ok(!txt.includes(w), `${d} ${f}: ${w}`);
+  }
 });
 
 test('no spec and hidden words: the reports say routes may merge, report.json keeps api.words, noise paths are not printed', async () => {
@@ -157,7 +209,7 @@ test('no spec and hidden words: the reports say routes may merge, report.json ke
   assert.doesNotMatch(JSON.stringify(rj), /wp-login/);
   const html = readFileSync(join(dir, 'rep', 'report.html'), 'utf8');
   assert.match(html, /"words":"hide","surface":"cli"/);
-  assert.ok(html.includes("D.api.words === 'hide' ? ' ' + (D.api.surface === 'mcp' ? S.wordsHiddenMcp : S.wordsHidden)"));
+  assert.ok(html.includes("D.api.noSpec && D.api.words === 'hide' ? (D.api.surface === 'mcp' ? S.wordsHiddenMcp : S.wordsHidden)"), 'in the header: on every tab');
   // MCP write_report (hide by default): the same note, spelled for MCP
   await mcp(dir, [{ name: 'write_report', arguments: { usage: 'u.csv', days: 7, out: '.api-dead-ends/r' } }]);
   const mmd = readFileSync(join(dir, '.api-dead-ends', 'r', 'report.md'), 'utf8');
@@ -260,4 +312,25 @@ test('terminal: recent spikes use 2 decimals under 1%, like the reports', () => 
   r.totals.requests = 1;
   const t = toTerminal(r, { spikes: [{ method: 'GET', path: '/api/a', share: 0.0123, wholeShare: 0.0004, window: 3, errors5xx: 10, calls: 800 }] });
   assert.match(t, /1\.2% 5xx in the last 3 days \(before: 0\.04%\)/);
+});
+
+// ---------- round 3: noise without a spec, report.html nits ----------
+
+test('without a spec every pair is an endpoint, noise or left out: the summary adds up; /pma only as a whole segment', () => {
+  const rows = parseUsage('method,path,calls,status\nGET,/metrics,40,200:40\nGET,/wp-login.php,9,404:9\nOPTIONS,/api/a,5,204:5\nGET,/api/a,100,200:100\nGET,/pmaster/list,30,200:30\nGET,/pma/index,3,403:3\nGET,/api/typo,4,404:4\n');
+  const r = classify(rows, specFromTraffic(rows), { days: 1 });
+  assert.equal(r.totals.shadow, 0, 'nothing falls between the lists');
+  assert.equal(r.totals.operations + r.totals.noise, r.totals.rows);
+  assert.ok(r.endpoints.some((e) => e.path === '/metrics'), 'a scanner-looking path that answers 2xx is an endpoint, as with a spec');
+  assert.ok(r.endpoints.some((e) => e.path === '/pmaster/list'), '/pmaster is not /pma');
+  assert.ok(r.noise.some((x) => x.path === '/pma/index'));
+  assert.match(toMarkdown(r), /- 191 requests in 7 method\+path pairs \(3 endpoints; 4 noise pairs, 21 requests set aside\)/);
+  const kp = specFromTraffic(rows, { keepPreflight: true });
+  assert.ok(kp.ops.some((o) => o.method === 'OPTIONS'), '--keep-preflight: OPTIONS is an endpoint');
+});
+
+test('report.html: tab count after a text space, empty window selector hidden, --errors as code, "Look at first" once per endpoint', () => {
+  const html = toHtml(classify([], { title: 't', version: '1', base: '', ops: [] }), {});
+  for (const s of ["S[k], c ? [' ', el('span', { class: c[1] ? 'cnt ' + c[1] : 'cnt', 'aria-hidden': 'true' }, c[0])]", 'seg.hidden = keys.length < 2', '[hidden]{display:none!important}',
+    "el('code', { class: 'nw' }, '--errors')", "!seen.has(m + ' ' + p) && seen.add(m + ' ' + p)", '<div class="sub" id="wn"></div>']) assert.ok(html.includes(s), s);
 });

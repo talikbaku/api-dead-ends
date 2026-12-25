@@ -217,7 +217,7 @@ test('cli: the Node security note is shown for network commands and for commands
   // query (--response files) and coverage parse files too: the note is always shown there
   assert.match(runEnv({ cwd: dir, env }, 'query', 'elasticsearch').stderr, /misses Node\.js security fixes/);
   assert.match(runEnv({ cwd: dir, env }, 'coverage').stderr, /misses Node\.js security fixes/);
-  assert.doesNotMatch(runEnv({ cwd: dir, env }, 'detect').stderr, /misses Node/, 'no file parsed, no network');
+  assert.match(runEnv({ cwd: dir, env }, 'detect').stderr, /misses Node\.js security fixes/, 'detect reads package files and specs');
   // API_DEAD_ENDS_NODE_VERSION: only a plain x.y.z is taken; anything else is ignored (the real Node decides)
   const real = { ...env }; delete real.API_DEAD_ENDS_NODE_VERSION;
   const base = runEnv({ cwd: dir, env: real }, 'convert', 'csv', 'u.csv').stderr.split('\n')[0];

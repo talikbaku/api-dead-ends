@@ -4,7 +4,7 @@
 // answered 404/405 (broken client URLs). A report on it cannot say what is undocumented or not called — it only
 // shows errors, traffic and changes. Labelled "traffic only, no spec" everywhere.
 
-import { isNoiseCandidate } from './classify.mjs';
+import { noiseKind } from './classify.mjs';
 import { routesToOpenApi } from './routes.mjs';
 import { loadSpec } from './spec.mjs';
 
@@ -36,7 +36,7 @@ export const NEW_SHARE = 0.1;
 
 /**
  * @param {Array<{ method: string, path: string, calls?: number, status?: Map<string, number>, day?: string, hour?: string }>} rows usage rows (after word folding)
- * @param {{ max?: number }} [opt]
+ * @param {{ max?: number, keepPreflight?: boolean }} [opt] keepPreflight: as passed to classify (OPTIONS/HEAD are endpoints then)
  * @returns {ReturnType<typeof loadSpec> & { trafficOnly: true, omitted: Set<string> }} omitted: "METHOD path" of the endpoints left out
  */
 export function specFromTraffic(rows, opt = {}) {
@@ -44,10 +44,11 @@ export function specFromTraffic(rows, opt = {}) {
   /** @type {Map<string, { method: string, path: string, calls: number, e5: number }>} */
   const routes = new Map();
   for (const r of rows) {
-    if (isNoiseCandidate(r)) continue;
-    let all = 0, nf = 0, e5 = 0;
-    for (const [c, n] of r.status || []) { all += n; if (c === '404' || c === '405') nf += n; if (Number(c) >= 500) e5 += n; }
-    if (all > 0 && nf === all) continue;
+    // exactly what classify sets aside as noise (preflight, scanner paths without a 2xx, 404/405-only paths), so every
+    // pair is an endpoint, noise or left out and the summary adds up
+    if (noiseKind(r, false, { keepPreflight: opt.keepPreflight })) continue;
+    let e5 = 0;
+    for (const [c, n] of r.status || []) if (Number(c) >= 500) e5 += n;
     if (!/^[A-Z]{1,10}$/.test(r.method) || r.method === 'OTHER') continue;
     if (!String(r.path).startsWith('/')) continue;
     const k = `${r.method} ${r.path}`;

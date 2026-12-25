@@ -90,7 +90,7 @@ Commands:
       --error-share P     … and at least P% of calls (default 1)
       --error-count N     … or at least N 5xx at any share (default off): a busy endpoint with many 5xx under 1%
       --e2e               E2E coverage: covered only by a response other than 401/403/404 (--e2e-ignore 401,403,404)
-      --words MODE        literal words in undocumented paths: fold (default; the agent JSON of --data-only: hide), hide, show
+      --words MODE        literal words in undocumented paths: fold (default; hide with --data-only, for every output), hide, show
       --twins on|off      count a PUT/PATCH pair on one path as one operation (default: on for route-derived specs)
       --data-only         with --json: an escaped, untrusted-data envelope for AI agents (no error texts unless
                           --include-error-texts)
@@ -267,8 +267,8 @@ not-called endpoints need a spec, and --e2e, --baseline, --write-baseline are re
   --e2e             E2E coverage: an operation is covered only by a response other than --e2e-ignore (default 401,403,404);
                     counts today's partial day too
   --words fold|hide|show   literal words in undocumented paths (customer slugs…): fold repeated ones into {word} (default),
-                    hide every word not in the spec (default for the agent JSON of --data-only only; report.md/.json/.html
-                    written with --out keep fold), or show them as logged. A mode given here applies to every output
+                    hide every word not in the spec (default with --data-only: then for every output of the run —
+                    stdout, stderr, report.md/.json/.html, report.agent.json), or show them as logged
   --twins on|off    one operation for a PUT/PATCH pair on the same path (default: on for specs from spec from-routes/from-next)
   --data-only       with --json / --out: escaped, untrusted-data envelope for AI agents (report.agent.json)
   --include-error-texts   keep error texts in the --data-only output (off by default)`,
@@ -697,19 +697,16 @@ try {
     const share = num('error-share', 0, 100); // always a percent: 1 = 1%, 0.5 = 0.5%
     const nums = { rare: num('rare', 1, 1e9), errorMin: num('error-min', 1, 1e9), errorCount: num('error-count', 1, 1e12, true), days: num('days', 1, 3650) };
     const usageText = await readFile(v.usage, 'utf8');
-    // --words decides for every output. Without it: fold for report.md / report.json / report.html, and hide for the
-    // agent JSON of --data-only (customer words stay out of what an agent reads) — two analyses when both are written.
-    const given = WORD_MODES.includes(String(v.words)) ? /** @type {'show'|'fold'|'hide'} */ (String(v.words)) : null;
-    const reportMode = given || 'fold';
-    const agentMode = given || (v['data-only'] ? 'hide' : 'fold');
-    const wantReport = !(v['data-only'] && v.json && toStdout(v.out));
+    // --words decides for every output of the run. Without it: fold, or hide with --data-only — then for EVERY output
+    // (stdout, stderr, report.md/json/html, the agent JSON, baseline lines): an agent may read any of them.
+    const wordMode = WORD_MODES.includes(String(v.words)) ? /** @type {'show'|'fold'|'hide'} */ (String(v.words)) : v['data-only'] ? 'hide' : 'fold';
     const errorsText = v.errors ? await readFile(v.errors, 'utf8') : null;
     const probe = v.probe ? JSON.parse(await readFile(v.probe, 'utf8')) : null;
     const duplicates = v.duplicates ? JSON.parse(await readFile(v.duplicates, 'utf8')) : null;
     const failOn = v['fail-on']?.split(',').map((x) => x.trim()).filter(Boolean);
     for (const x of failOn || []) if (!['new-shadow', 'deprecated-growth'].includes(x)) fail(`--fail-on: unknown check "${x}". Use: new-shadow, deprecated-growth`);
-    /** The whole analysis for one words mode; notes go to stderr only when `say`. @param {'show'|'fold'|'hide'} wordMode @param {boolean} say */
-    const analyze = async (wordMode, say) => {
+    /** The whole analysis. @param {'show'|'fold'|'hide'} wordMode */
+    const analyze = async (wordMode) => {
       // Words in undocumented paths (customer slugs, names) are folded before any analysis; usage.csv itself stays raw.
       // Without a spec no word is known: fold only positions with many different words (slugs, names), not route names.
       const fOpt = { mode: wordMode, ...(trafficOnly ? { minSiblings: TRAFFIC_MIN_SIBLINGS } : {}) };
@@ -717,20 +714,19 @@ try {
       const dailyRows = fd.rows;
       let hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec || EMPTY_SPEC, fOpt).rows;
       let rspec = spec;
-      /** @type {((omReq: number) => void) | null} */
+      /** @type {((omEp: number, omReq: number) => void) | null} */
       let noSpecNote = null;
       // No spec: the operations come from the traffic (after word folding); nothing is "undocumented" or "not called".
       if (trafficOnly) {
-        const ts = specFromTraffic(dailyRows);
+        const ts = specFromTraffic(dailyRows, { keepPreflight: !!v['keep-preflight'] });
         rspec = ts;
         // endpoints over the cap stay in the daily rows (classify counts their requests); "What changed today" lists
         // endpoints, so they leave the hourly rows
         if (ts.omitted.size) hourlyRows = withoutOmitted(hourlyRows, ts);
-        if (say) noSpecNote = (/** @type {number} */ omReq) => {
-          const om = ts.omitted.size;
+        noSpecNote = (/** @type {number} */ om, /** @type {number} */ omReq) => {
           const wordsNote = wordMode === 'hide' ? ' Words in paths are hidden as {word}, so different routes can merge: pass --spec, or --words fold if you agree to share path words.'
             : wordMode === 'fold' ? ` Words are folded into {word} only where one position holds ${TRAFFIC_MIN_SIBLINGS}+ different words: pass --words hide before sharing report.md / report.html.` : '';
-          console.error(`Note: no --spec — traffic only: ${ts.ops.length} endpoints from the usage table${om ? ` (${om.toLocaleString('en-US')} endpoints (${omReq.toLocaleString('en-US')} requests) left out: only ${ts.ops.length} are kept — endpoints with 5xx first, then new ones (at most 10% of the cap), then the busiest; their requests still count in the totals)` : ''}. Errors, durations and changes are reported; undocumented and not-called endpoints need a spec.${wordsNote}`);
+          console.error(`Note: no --spec — traffic only: ${plural(ts.ops.length, 'endpoint')} from the usage table${om ? ` (${plural(om, 'endpoint')} (${plural(omReq, 'request')}) left out: at most ${num1(ts.ops.length)} are kept — endpoints with 5xx first, then new ones (about 10% of the cap), then the busiest; their requests still count in the totals)` : ''}. Errors, durations and changes are reported; undocumented and not-called endpoints need a spec.${wordsNote}`);
         };
       }
       if (!rspec) throw new Error('no spec');
@@ -741,11 +737,11 @@ try {
         words: wordMode, twins: v.twins === undefined ? (trafficOnly ? false : undefined) : v.twins === 'on' };
       // With per-day data the window is what the data covers; --days only applies to tables without dates.
       const win = hasDays ? computeWindows(dailyRows, rspec, { ...cOpt, includeToday: v['include-today'] }) : null;
-      if (say && win && v.days && Number(v.days) !== win.windows.all.window.days) console.error(`Note: the data covers ${win.windows.all.window.days} days; --days ${v.days} is ignored for per-day data.`);
-      if (say && win?.droppedToday) console.error(`Note: today is incomplete and left out of the 30/7/3/1-day windows (add --include-today to count it)${hourlyRows.some((x) => x.hour) ? '; "What changed today" always uses today\'s full hours' : ''}.`);
+      if (win && v.days && Number(v.days) !== win.windows.all.window.days) console.error(`Note: the data covers ${win.windows.all.window.days} days; --days ${v.days} is ignored for per-day data.`);
+      if (win?.droppedToday) console.error(`Note: today is incomplete and left out of the 30/7/3/1-day windows (add --include-today to count it)${hourlyRows.some((x) => x.hour) ? '; "What changed today" always uses today\'s full hours' : ''}.`);
       const r = win ? win.windows.all : classify(rows, rspec, { ...cOpt, days: nums.days });
       // printed once the report's window is known: the left-out requests are those of that window, as in the report
-      if (noSpecNote) noSpecNote(Number(/** @type {any} */ (r.api).omittedRequests) || 0);
+      if (noSpecNote) noSpecNote(Number(/** @type {any} */ (r.api).omittedEndpoints) || 0, Number(/** @type {any} */ (r.api).omittedRequests) || 0);
       const { computeChanges } = await import('../src/changes.mjs');
       const changes = hourlyRows.some((x) => x.hour) ? computeChanges(hourlyRows, rspec) : null;
       // E2E coverage counts every row, today included: the QA run usually just finished.
@@ -757,14 +753,13 @@ try {
       return { r, extra, win, spec: rspec };
     };
     if (v.tz) { try { new Intl.DateTimeFormat('en-US', { timeZone: String(v.tz) }); } catch { console.error(`Note: unknown time zone --tz ${v.tz}; hours are shown in UTC only.`); } }
-    const main = await analyze(wantReport ? reportMode : agentMode, true);
-    const agentRun = !v['data-only'] ? null : !wantReport || agentMode === reportMode ? main : await analyze(agentMode, false);
+    const main = await analyze(wordMode);
     const { r, extra, win } = main;
     const e2e = extra.e2e, excludedToday = extra.excludedToday;
     spec = main.spec;
     const md = toMarkdown(r, extra);
     // For agents: an untrusted-data envelope with escaped paths; error texts only with --include-error-texts.
-    const agentJson = () => JSON.stringify(dataOnlyReport(/** @type {any} */ (agentRun).r, /** @type {any} */ (agentRun).extra, { includeErrorTexts: !!v['include-error-texts'] }), null, 2) + '\n';
+    const agentJson = () => JSON.stringify(dataOnlyReport(r, extra, { includeErrorTexts: !!v['include-error-texts'] }), null, 2) + '\n';
     if (v.json && toStdout(v.out)) process.stdout.write(v['data-only'] ? agentJson() : toJson(r, extra));
     else if (!toStdout(v.out)) {
       await mkdir(v.out, { recursive: true });
@@ -777,8 +772,8 @@ try {
       const t = r.totals;
       console.error(toTerminal(r, { color: process.stderr.isTTY && !process.env.NO_COLOR, spikes: extra.spikes, changes: extra.changes, tz: v.tz, e2e, excludedToday, errors: extra.errors }) + '\n');
       const om = /** @type {any} */ (r.api).omittedEndpoints || 0;
-      const omText = om ? `; ${om.toLocaleString('en-US')} endpoints (${(Number(/** @type {any} */ (r.api).omittedRequests) || 0).toLocaleString('en-US')} requests) left out` : '';
-      if (trafficOnly) console.error(`${t.operations} endpoints${omText} (traffic only, no spec): server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), rare ${t.rare}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
+      const omText = om ? `, ${plural(om, 'endpoint')} (${plural(Number(/** @type {any} */ (r.api).omittedRequests) || 0, 'request')}) left out` : '';
+      if (trafficOnly) console.error(`${plural(t.operations, 'endpoint')} (traffic only, no spec)${omText}: server errors ${num1(t.serverErrors)} (+${num1(t.serverErrorsBelowThreshold)} below threshold), rare ${num1(t.rare)}, used ${num1(t.used)} → ${join(v.out, 'report.md')} · report.html`);
       else console.error(`${t.operations} operations: server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), undocumented ${t.shadow}${t.ambiguous ? ` (${t.ambiguous} a word on a parameter)` : ''}, not called ${t.not_seen}, rare ${t.rare}, deprecated in use ${t.deprecated_in_use}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
     } else process.stdout.write(md);
     if (v['write-baseline']) await emit(v['write-baseline'], JSON.stringify(makeBaseline(r), null, 2) + '\n');
@@ -830,6 +825,11 @@ async function writeFetched(rows, errors) {
     catch (e) { console.error(`Could not write ${v.errors}: ${String(/** @type {Error} */ (e).message).split('\n')[0]}`); process.exitCode = 1; }
   } else if (v.errors) console.error('No error texts collected (see the messages above).');
 }
+
+/** 5,000 @param {number} x */
+function num1(x) { return Number(x).toLocaleString('en-US'); }
+/** "1 endpoint", "5,000 endpoints" @param {number} x @param {string} w */
+function plural(x, w) { return `${num1(x)} ${w}${x === 1 ? '' : 's'}`; }
 
 /** `-o -` or no -o: the result goes to stdout. @param {unknown} o */
 function toStdout(o) { return !o || o === '-'; }

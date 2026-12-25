@@ -9,7 +9,7 @@ import { addDur, summarizeDur } from './duration.mjs';
 /** @typedef {import('./spec.mjs').Operation} Operation */
 
 const PROBE = [
-  /^\/(wp-|wordpress|xmlrpc\.php|phpmyadmin|pma|cgi-bin|vendor\/phpunit)/i,
+  /^\/(wp-|wordpress|xmlrpc\.php|(phpmyadmin|pma)(\/|$)|cgi-bin|vendor\/phpunit)/i,
   /(^|\/)\.(env|git|svn|aws|ds_store|htaccess)(\/|$)/i,
   /^\/(robots\.txt|favicon\.ico|sitemap\.xml|security\.txt|\.well-known)(\/|$)/i,
   /^\/(env|config|metrics|actuator|server-status|healthz?|ready|live|status)$/i,
@@ -85,6 +85,8 @@ export function classify(rows, spec, opt = {}) {
   // Endpoints a traffic-only spec left out (the 5,000 cap): their requests count in the totals, nothing else.
   const omitted = /** @type {Set<string> | undefined} */ (/** @type {any} */ (spec).omitted);
   let omittedRequests = 0;
+  /** @type {Set<string>} left-out endpoints with calls in these rows (the window): the count the report gives */
+  const omittedSeen = new Set();
   /** @type {Map<string, { op: Operation, values: Map<string, number> }>} */
   const lits = new Map();
 
@@ -92,7 +94,7 @@ export function classify(rows, spec, opt = {}) {
   const matched = [];
   for (const r of rows) {
     total += r.calls;
-    if (omitted?.size && omitted.has(`${r.method} ${r.path}`)) { omittedRequests += r.calls; continue; }
+    if (omitted?.size && omitted.has(`${r.method} ${r.path}`)) { omittedRequests += r.calls; if (r.calls > 0) omittedSeen.add(`${r.method} ${r.path}`); continue; }
     const o = matchOp(spec.ops, r.method, r.path);
     if (o) {
       noteLiteralOnParam(lits, o, r, spec.base);
@@ -226,7 +228,7 @@ export function classify(rows, spec, opt = {}) {
 
   return {
     api: { title: spec.title, version: spec.version, base: spec.base, ...(/** @type {any} */ (spec).trafficOnly ? { trafficOnly: true } : {}),
-      ...(omitted?.size ? { omittedEndpoints: omitted.size, omittedRequests } : {}), ...(opt.words ? { words: opt.words } : {}) },
+      ...(omittedSeen.size ? { omittedEndpoints: omittedSeen.size, omittedRequests } : {}), ...(opt.words ? { words: opt.words } : {}) },
     window: { days, from: minOf(rows, 'first_seen'), to: maxOf(rows, 'last_seen'), confidence },
     totals: {
       operations: endpoints.length,
@@ -318,7 +320,7 @@ function noteLiteralOnParam(lits, op, r, base) {
  * @param {boolean} known
  * @param {Options} opt
  */
-function noiseKind(r, known, opt) {
+export function noiseKind(r, known, opt) {
   if (!opt.keepPreflight && (r.method === 'OPTIONS' || r.method === 'HEAD')) return 'preflight';
   if (PROBE.some((re) => re.test(r.path)) && !sumStatus(r.status, (c) => c >= 200 && c < 300)) return 'probe';
   const all = sumStatus(r.status, () => true);

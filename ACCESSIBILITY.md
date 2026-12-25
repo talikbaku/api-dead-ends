@@ -47,4 +47,4 @@ Other non-ASCII characters in the output are ordinary punctuation or maths insid
 
 Open an [accessibility issue](https://github.com/talikbaku/api-dead-ends/issues/new?template=accessibility.yml) and say what you tried, your setup (assistive technology, browser, OS) and where it failed. If the form is hard to use, open a regular issue and write the same details in plain text — a report does not need to be polished. Accessibility bugs are treated like any other bug and get priority over new features.
 
-Last reviewed: 2026-11-27 (report.html: axe-core 4.14, 0 violations on all tabs, light and dark).
+Last reviewed: 2026-12-24 (report.html: axe-core 4.11 with best-practice and experimental rules, 0 violations on all tabs of both example reports and a capped no-spec report, at 390 and 1280 px, light and dark). Before: 2026-11-27, axe-core 4.14, 0 violations.

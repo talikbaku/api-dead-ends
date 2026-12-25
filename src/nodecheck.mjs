@@ -32,12 +32,13 @@ export function nodeSecurityNote(v = process.versions.node) {
 
 /**
  * Commands that get the note: those that use the network (fetch, probe, logging-probe send) and those that parse
- * input files (report, convert, spec, coverage, query --response, logging-probe verify): JSON.parse and the
- * YAML/CSV readers run on them. `query` always gets it (it is fine to say it when no file is read).
+ * input files (report, convert, spec, coverage, query --response, detect and init — they read the project's
+ * package files and specs —, logging-check, logging-probe verify): JSON.parse and the YAML/CSV readers run on them. `query` always
+ * gets it (it is fine to say it when no file is read).
  * @param {string|undefined} cmd @param {string|undefined} [sub]
  */
 export function wantsNodeNote(cmd, sub) {
-  return ['fetch', 'probe', 'report', 'convert', 'spec', 'coverage', 'query', 'logging-probe'].includes(String(cmd)) && !(cmd === 'logging-probe' && sub !== 'send' && sub !== 'verify');
+  return ['fetch', 'probe', 'report', 'convert', 'spec', 'coverage', 'query', 'detect', 'init', 'logging-check', 'logging-probe'].includes(String(cmd)) && !(cmd === 'logging-probe' && sub !== 'send' && sub !== 'verify');
 }
 
 /**

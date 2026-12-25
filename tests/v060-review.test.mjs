@@ -288,7 +288,7 @@ test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths 
   const a = await run(['report', '--usage', 'u.csv', '--days', '7', '--out', 'rep'], { cwd: dir });
   assert.equal(a.status, 0, a.stderr);
   assert.ok(Date.now() - t < 3000, `CLI took ${Date.now() - t} ms`);
-  assert.match(a.stderr, /5000 endpoints from the usage table \(15,000 endpoints \(45,000 requests\) left out/);
+  assert.match(a.stderr, /5,000 endpoints from the usage table \(15,000 endpoints \(45,000 requests\) left out/);
   const j = JSON.parse(readFileSync(join(dir, 'rep', 'report.json'), 'utf8'));
   assert.equal(j.api.omittedEndpoints, 15000);
   assert.equal(j.totals.operations, 5000);
@@ -298,7 +298,7 @@ test('without a spec at most 5,000 endpoints (5xx first); 20,000 distinct paths 
   const md = readFileSync(join(dir, 'rep', 'report.md'), 'utf8');
   assert.match(md, /- 60,000 requests in 20,000 method\+path pairs \(5,000 endpoints; 15,000 endpoints, 45,000 requests left out\)/);
   assert.match(md, /15,000 endpoints \(45,000 requests\) left out/);
-  assert.match(a.stderr, /5000 endpoints; 15,000 endpoints \(45,000 requests\) left out \(traffic only, no spec\)/, 'terminal summary');
+  assert.match(a.stderr, /5,000 endpoints \(traffic only, no spec\), 15,000 endpoints \(45,000 requests\) left out: server errors 0 \(\+1 below threshold\)/, 'terminal summary');
   t = Date.now();
   const hr = await run(['report', '--usage', 'h.csv', '--out', 'rep-h'], { cwd: dir });
   assert.equal(hr.status, 0, hr.stderr);
@@ -335,8 +335,9 @@ test('Node check: 26 before 26.15.1 misses CVE-2026-143945; the note covers comm
   assert.equal(nodeSecurityStatus('v26.15.1'), '');
   assert.equal(nodeSecurityStatus('20.0.0-nightly'), 'eol');
   for (const [c, s] of [['report'], ['convert'], ['spec', 'from-routes'], ['logging-probe', 'verify'], ['logging-probe', 'send'], ['fetch', 'kibana'], ['probe']]) assert.equal(wantsNodeNote(c, s), true, c);
-  for (const c of ['coverage', 'query']) assert.equal(wantsNodeNote(c), true, c);
-  for (const c of ['detect', 'init', undefined]) assert.equal(wantsNodeNote(c), false, String(c));
+  for (const c of ['coverage', 'query', 'detect', 'init', 'logging-check']) assert.equal(wantsNodeNote(c), true, c);
+  for (const c of ['mcp', undefined]) assert.equal(wantsNodeNote(c), false, String(c));
+  assert.equal(wantsNodeNote('logging-probe', 'plan'), false);
 });
 
 test('report.md: a backslash in error texts cannot undo the escaping (no link from log text)', () => {
