@@ -77,6 +77,7 @@ export function envelope(tool, data, opt = {}) {
   };
 }
 
+const ISO_POINT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?$/;
 const int0 = (/** @type {unknown} */ x) => (Number.isInteger(x) && /** @type {number} */ (x) >= 0 ? /** @type {number} */ (x) : undefined);
 const num = (/** @type {unknown} */ x) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
 const pick = (/** @type {Record<string, unknown>} */ o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined));
@@ -185,7 +186,9 @@ export function errorsAllowList(j, o = {}) {
         // texts are kept for merging; without includeTexts only their number leaves (below)
         messages: msgs.map((/** @type {any} */ m) => pick({ text: str(m.text, 300), count: num(m.count), firstSeen: str(m.firstSeen, 40), trace: str(m.trace, 80) })),
         messageCount: msgs.length ? undefined : Math.min(1e6, int0(e.messageCount) ?? 0),
-        timeline: tl ? { stepMinutes: num(tl.stepMinutes) ?? 1, points: tl.points.filter((/** @type {any} */ p) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'number').slice(0, 5000).map((/** @type {any} */ p) => [stripUnsafe(p[0], 40), p[1]]) } : undefined,
+        // a point's time only as an ISO timestamp (anything else could carry text), its count a finite number
+        timeline: tl ? { stepMinutes: Number.isInteger(tl.stepMinutes) && tl.stepMinutes >= 1 && tl.stepMinutes <= 1440 ? tl.stepMinutes : 1,
+          points: tl.points.filter((/** @type {any} */ p) => Array.isArray(p) && typeof p[0] === 'string' && ISO_POINT.test(p[0]) && typeof p[1] === 'number' && Number.isFinite(p[1])).slice(0, 5000).map((/** @type {any} */ p) => [p[0], p[1]]) } : undefined,
       });
     }),
   });

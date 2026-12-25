@@ -78,15 +78,19 @@ export function compareBaseline(r, base, opt = {}) {
     // depth-first, each node at most once per lookup: a literal run segment follows its exact child and the wildcard,
     // a {word} run segment any child; two literal keys only meet in step 1
     const seen = new Set();
-    const walk = (/** @type {TrieNode} */ n, /** @type {number} */ i) => {
-      if (seen.has(n)) return false;
+    // an explicit stack, not recursion: a key of 100,000 segments must not overflow the call stack
+    /** @type {Array<[TrieNode, number]>} */
+    const stack = [[root, 0]];
+    while (stack.length) {
+      const [n, i] = /** @type {[TrieNode, number]} */ (stack.pop());
+      if (seen.has(n)) continue;
       seen.add(n);
-      if (i === x.lits.length) return n.endWord || (kWord && n.endLit);
-      const next = x.mask[i] === '0' ? [...n.lit.values()] : [n.lit.get(x.lits[i])];
-      if (n.wild) next.push(n.wild);
-      return next.some((c) => c !== undefined && walk(c, i + 1));
-    };
-    return walk(root, 0);
+      if (i === x.lits.length) { if (n.endWord || (kWord && n.endLit)) return true; continue; }
+      if (n.wild) stack.push([n.wild, i + 1]);
+      if (x.mask[i] === '0') for (const c of n.lit.values()) stack.push([c, i + 1]);
+      else { const c = n.lit.get(x.lits[i]); if (c) stack.push([c, i + 1]); }
+    }
+    return false;
   };
   /** an old baseline key: equal segments, an old {word} for whatever 0.5.0 would have called a word, a {word} of the run
    * for what hiding turns into it (today's words) @param {string} k */

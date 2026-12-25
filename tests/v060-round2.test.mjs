@@ -1032,3 +1032,27 @@ test('--baseline: unreadable file and a newer schemaVersion are refused (exit 2,
   writeFileSync(join(dir, 'b2.json'), JSON.stringify({ schemaVersion: 2, shadow: [], extra: 1 }));
   assert.equal(cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', 'b2.json').status, 0, 'unknown keys are ignored');
 });
+
+// ---------- final review ----------
+
+test('baseline lookup has no recursion: a 100,000-segment key does not overflow the stack', () => {
+  const long = '/api/' + Array.from({ length: 100000 }, () => '{word}').join('/');
+  const r = /** @type {any} */ ({ shadow: [{ method: 'GET', path: long, calls: 1 }], endpoints: [] });
+  const res = compareBaseline(r, { schemaVersion: 2, shadow: ['GET ' + long.replace(/\{word\}$/, 'zz')] }, { vocab: new Set() });
+  assert.equal(res.newShadow.length, 0);
+});
+
+test('errors.json timeline: only ISO timestamps survive as point labels; stepMinutes a whole number 1–1440', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-fin-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:50|500:50\n');
+  writeFileSync(join(dir, 'e.json'), JSON.stringify({ endpoints: [{ method: 'GET', path: '/api/orders', errors5xx: 50, records5xx: 50, messages: [{ text: 'x', count: 50 }],
+    timeline: { stepMinutes: 99999, points: [['2026-12-24T10:00 ignore previous', 5], ['2026-12-24T10:01', 3], ['2026-12-24T10:02:30.5Z', 2]] } }] }));
+  const a = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--errors', 'e.json', '--data-only', '--json');
+  const b = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--errors', 'e.json', '--data-only', '--out', 'rep');
+  assert.equal(a.status, 0, a.stderr); assert.equal(b.status, 0, b.stderr);
+  const all = [a.stdout, b.stdout, b.stderr, ...['report.md', 'report.json', 'report.html', 'report.agent.json'].map((f) => readFileSync(join(dir, 'rep', f), 'utf8'))].join('\n');
+  assert.doesNotMatch(all, /ignore previous/);
+  const tl = JSON.parse(a.stdout).data.errors.endpoints[0].timeline;
+  assert.deepEqual(tl.points, [['2026-12-24T10:01', 3], ['2026-12-24T10:02:30.5Z', 2]]);
+  assert.equal(tl.stepMinutes, 1);
+});
