@@ -653,7 +653,7 @@ test('hideSegment: kept only for spec words, IDs, versions; {word}.ext and {word
 test('baseline both ways with {word}.json, {word}:verb and spaced or encoded words; a new route is still caught', () => {
   const vocab = specVocabulary(loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders/{id}:cancel': { post: {} }, '/api/reports': { get: {} } } }));
   const run = (path, method = 'GET') => /** @type {any} */ ({ shadow: [{ method, path, calls: 1 }], endpoints: [] });
-  const known = (cur, old, method = 'GET') => compareBaseline(run(cur, method), { shadow: [`${method} ${old}`] }, { vocab }).newShadow.length === 0;
+  const known = (cur, old, method = 'GET') => compareBaseline(run(cur, method), { schemaVersion: 2, shadow: [`${method} ${old}`] }, { vocab }).newShadow.length === 0;
   // hidden run vs shown baseline, and the other way
   for (const [hidden, shown, m] of [['/api/files/{word}.json', '/api/files/north-bakery.json'], ['/api/jobs/{word}:cancel', '/api/jobs/blue-kiosk:cancel', 'POST'],
     ['/api/shops/{word}/x', '/api/shops/north bakery/x'], ['/api/shops/{word}/x', '/api/shops/north%20bakery/x'], ['/api/shops/{word}/x', '/api/shops/zz:wipe/x']]) {
@@ -677,7 +677,7 @@ import { matchOp } from '../src/spec.mjs';
 test('baseline: hidden segments compare by the hiding rule (no regex, no ReDoS, no over-matching, encoded words)', () => {
   const vocab = specVocabulary(loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders/{id}:cancel': { post: {} }, '/api/health': { get: {} } } }));
   const run = (path, method = 'GET') => /** @type {any} */ ({ shadow: [{ method, path, calls: 1 }], endpoints: [] });
-  const known = (cur, old, method = 'GET') => compareBaseline(run(cur, method), { shadow: [`${method} ${old}`] }, { vocab }).newShadow.length === 0;
+  const known = (cur, old, method = 'GET') => compareBaseline(run(cur, method), { schemaVersion: 2, shadow: [`${method} ${old}`] }, { vocab }).newShadow.length === 0;
   assert.ok(!known('/api/x/{word}.json', '/api/x/a.b.json'), 'a.b.json hides to {word}, not {word}.json');
   assert.ok(!known('/api/x/{word}.json', '/api/x/123456.json'), 'an ID is not a word');
   for (const [hidden, raw] of [['/api/x/{word}:cancel', '/api/x/abc%3Acancel'], ['/api/x/{word}.json', '/api/x/abc%2Ejson']]) {
@@ -743,7 +743,8 @@ test('baseline matrix: 0.5.0 keys, show/fold/hide both ways, encoded spec words,
   const spec = loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} }, '/v1/health/{id}': { get: {} } } });
   const vocab = specVocabulary(spec);
   const run = (key) => { const [method, path] = key.split(' '); return /** @type {any} */ ({ shadow: [{ method, path, calls: 1 }], endpoints: [] }); };
-  const known = (cur, old) => compareBaseline(run(cur), { shadow: [old] }, { vocab }).newShadow.length === 0;
+  const known = (cur, old) => compareBaseline(run(cur), { schemaVersion: 2, shadow: [old] }, { vocab }).newShadow.length === 0;
+  const known1 = (cur, old) => compareBaseline(run(cur), { schemaVersion: 1, shadow: [old] }, { vocab, legacyVocab: specVocabulary(spec, { parts: false }) }).newShadow.length === 0;
   const both = (a, b) => known(a, b) && known(b, a);
   for (const k of ['GET /healthz', 'GET /metrics', 'GET /readyz']) assert.ok(known(k, k), k);
   assert.ok(both('GET /api/shops/north-bakery/orders', 'GET /api/shops/{word}/orders'), 'show ↔ fold');
@@ -751,8 +752,8 @@ test('baseline matrix: 0.5.0 keys, show/fold/hide both ways, encoded spec words,
   assert.ok(both('GET /api/shops/{word}/orders', 'GET /api/{word}/{word}/orders'), 'fold ↔ hide');
   assert.ok(both('GET /v1/%68ealth/abc', 'GET /v1/%68ealth/abc'));
   assert.ok(both('GET /v1/%68ealth/abc', 'GET /v1/health/{word}'), 'an encoded spec word is that word');
-  assert.ok(known('POST /api/things/{id}:archive', 'POST /api/things/{id}'), '0.5.0 key vs a Google-style verb (fold)');
-  assert.ok(known('POST /api/{word}/{id}:{word}', 'POST /api/things/{id}'), '0.5.0 key vs a Google-style verb (hide)');
+  assert.ok(known1('POST /api/things/{id}:archive', 'POST /api/things/{id}'), '0.5.0 key vs a Google-style verb (fold)');
+  assert.ok(known1('POST /api/{word}/{id}:{word}', 'POST /api/things/{id}'), '0.5.0 key vs a Google-style verb (hide)');
   assert.ok(!known('GET /api/export', 'GET /api/import'), 'a new literal route next to a known one is still new');
   assert.ok(!known('GET /api/shops/{word}/refunds', 'GET /api/shops/{word}/orders'));
   assert.ok(!known('GET /api/{word}/{word}/{word}', 'GET /api/{word}/{word}/orders'), 'a {word} is never the spec word orders');
@@ -760,11 +761,13 @@ test('baseline matrix: 0.5.0 keys, show/fold/hide both ways, encoded spec words,
   const keys = Array.from({ length: 5000 }, (_, i) => `GET /api/s${i.toString(36)}x/{word}/item`);
   const base = { shadow: keys.map((k) => k.replace('{word}', 'zz')) };
   const r = /** @type {any} */ ({ shadow: keys.map((k) => ({ method: 'GET', path: k.slice(4), calls: 1 })), endpoints: [] });
-  const c0 = process.cpuUsage();
-  const res = compareBaseline(r, base, { vocab });
-  const d0 = process.cpuUsage(c0);
-  assert.equal(res.newShadow.length, 0);
-  assert.ok((d0.user + d0.system) / 1000 < 1000, `${(d0.user + d0.system) / 1000} ms CPU`);
+  for (const sv of [2, 1]) {
+    const c0 = process.cpuUsage();
+    const res = compareBaseline(r, { ...base, schemaVersion: sv }, { vocab });
+    const d0 = process.cpuUsage(c0);
+    assert.equal(res.newShadow.length, 0, `schema ${sv}`);
+    assert.ok((d0.user + d0.system) / 1000 < 1000, `schema ${sv}: ${(d0.user + d0.system) / 1000} ms CPU`);
+  }
 });
 
 test('id:verb: a token-like "verb" makes the whole segment {id}; a non-spec verb on an id is {id}:{word} under hide', () => {
@@ -965,4 +968,38 @@ test('hide: .env.<x> and .git.<x> keep the risky part and the flag', () => {
   assert.equal(hideSegment('.env.{word}', new Set()), '.env.{word}', 'idempotent');
   const r = classify(parseUsage('method,path,calls,status\nGET,/app/.env.{word},3,200:3\n'), /** @type {any} */ ({ title: 'S', version: '1', base: '', ops: [] }), { days: 1 });
   assert.equal(/** @type {any} */ (r.shadow[0]).risky, true);
+});
+
+// ---------- round 15 ----------
+
+test('old baselines: 0.5.0 words decide only for its {word}; today\'s words canonicalise the rest (no false NEW SHADOW, new verbs caught)', () => {
+  const spec = loadSpec({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/v1/orders/{id}:cancel': { post: {} }, '/v1/reports/{id}/export.csv': { get: {} }, '/v1/health': { get: {} } } });
+  const o = { vocab: specVocabulary(spec), legacyVocab: specVocabulary(spec, { parts: false }) };
+  const run = (path) => /** @type {any} */ ({ shadow: [{ method: 'GET', path, calls: 1 }], endpoints: [] });
+  const old = (path, shadow) => compareBaseline(run(path), { schemaVersion: 1, shadow }, o).newShadow.length === 0;
+  // what 0.5.0 wrote for /v1/u/zzenc%3Acancel and /v1/carts/zzcartword:cancel; a hide run gives /v1/{word}/{word}:cancel
+  assert.ok(old('/v1/{word}/{word}:cancel', ['GET /v1/u/zzenc%3Acancel', 'GET /v1/{word}/zzcartword:cancel']));
+  assert.ok(old('/v1/carts/zzcartword:cancel', ['GET /v1/{word}/zzcartword:cancel']), 'show run');
+  // r14: another verb on the same word is new, in hide and show runs
+  assert.ok(!old('/v1/{word}/{word}', ['GET /v1/u/zzabc:cancel']), 'zzabc:purge hidden → {word}, not {word}:cancel');
+  assert.ok(!old('/v1/u/zzabc:purge', ['GET /v1/u/zzabc:cancel']));
+  // a 0.5.0 {word} stands for export (not a spec word then)
+  assert.ok(old('/v1/export/x', ['GET /v1/{word}/x']));
+});
+
+test('a baseline file that is not JSON or has a bad field is refused before any report is written to stdout', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r15-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:100\n');
+  writeFileSync(join(dir, 's.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/orders': { get: {} } } }));
+  for (const [name, body, why] of [['empty', '', /not valid JSON/], ['bad', '{bad', /not valid JSON/], ['shadow', '{"shadow":"x"}', /"shadow" must be a list of strings/],
+    ['dep', '{"shadow":[],"deprecatedInUse":[null]}', /"deprecatedInUse" must be a list/]]) {
+    writeFileSync(join(dir, `${name}.json`), body);
+    const r = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', `${name}.json`);
+    assert.equal(r.status, 2, name);
+    assert.equal(r.stdout, '', `${name}: nothing on stdout`);
+    assert.match(r.stderr, /is not an api-dead-ends baseline file/, name);
+    assert.match(r.stderr, why, name);
+  }
+  writeFileSync(join(dir, 'bom.json'), '\uFEFF' + JSON.stringify({ schemaVersion: 2, shadow: [] }));
+  assert.equal(cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--days', '1', '--baseline', 'bom.json').status, 0, 'a BOM is fine');
 });

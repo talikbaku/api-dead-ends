@@ -696,6 +696,8 @@ try {
     };
     const share = num('error-share', 0, 100); // always a percent: 1 = 1%, 0.5 = 0.5%
     const nums = { rare: num('rare', 1, 1e9), errorMin: num('error-min', 1, 1e9), errorCount: num('error-count', 1, 1e12, true), days: num('days', 1, 3650) };
+    // the baseline is checked before any output: a bad file must not leave a half-written report on stdout
+    const baselineFile = v.baseline ? await readBaseline(String(v.baseline)) : null;
     const usageText = await readFile(v.usage, 'utf8');
     // --words decides for every output of the run. Without it: fold, or hide with --data-only — then for EVERY output
     // (stdout, stderr, report.md/json/html, the agent JSON, baseline lines): an agent may read any of them.
@@ -787,12 +789,7 @@ try {
     if (v['write-baseline']) await emit(v['write-baseline'], JSON.stringify(makeBaseline(r), null, 2) + '\n');
     if (v.baseline) {
       // a {word} in this run never stands for a spec word: the vocabulary keeps such keys apart
-      const bl = JSON.parse(await readFile(v.baseline, 'utf8'));
-      const okList = (/** @type {unknown} */ x) => x === undefined || (Array.isArray(x) && x.every((y) => y != null));
-      if (!bl || typeof bl !== 'object' || !Array.isArray(bl.shadow) || !bl.shadow.every((/** @type {unknown} */ y) => typeof y === 'string')
-        || !okList(bl.deprecatedInUse) || !(bl.deprecatedInUse || []).every((/** @type {any} */ d) => d && typeof d === 'object' && typeof d.key === 'string'))
-        fail(`${v.baseline} is not an api-dead-ends baseline file (from --write-baseline): it needs a "shadow" list of strings.`);
-      const cmp = compareBaseline(r, bl, { failOn, vocab: specVocabulary(spec), legacyVocab: specVocabulary(spec, { parts: false }) });
+      const cmp = compareBaseline(r, /** @type {any} */ (baselineFile), { failOn, vocab: specVocabulary(spec), legacyVocab: specVocabulary(spec, { parts: false }) });
       for (const s of cmp.newShadow) console.error(`NEW SHADOW: ${s.method} ${s.path} (${s.calls} calls)`);
       for (const e of cmp.depGrowth) console.error(`DEPRECATED GROWTH: ${e.method} ${e.path} (${e.calls} calls)`);
       if (cmp.fail) process.exitCode = 1;
@@ -817,6 +814,19 @@ function errorsFile(/** @type {any} */ j, /** @type {string} */ words, /** @type
     if (op && op.path !== e.path) e.op = op.path;
   }
   return j;
+}
+
+/** A baseline file (from --write-baseline), checked; exit 2 with the bad part named. @param {string} file */
+async function readBaseline(file) {
+  const bad = (/** @type {string} */ why) => fail(`${file} is not an api-dead-ends baseline file (from --write-baseline): ${why}.`);
+  /** @type {any} */
+  let bl;
+  try { bl = JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, '')); } catch { bad('not valid JSON'); }
+  if (!bl || typeof bl !== 'object' || Array.isArray(bl)) bad('not a JSON object');
+  if (!Array.isArray(bl.shadow) || !bl.shadow.every((/** @type {unknown} */ y) => typeof y === 'string')) bad('"shadow" must be a list of strings');
+  if (bl.deprecatedInUse !== undefined && (!Array.isArray(bl.deprecatedInUse) || !bl.deprecatedInUse.every((/** @type {any} */ d) => d && typeof d === 'object' && typeof d.key === 'string')))
+    bad('"deprecatedInUse" must be a list of { key, calls }');
+  return bl;
 }
 
 /** @param {string} k @param {number} min @param {number} max */

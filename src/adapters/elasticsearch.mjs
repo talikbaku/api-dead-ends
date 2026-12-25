@@ -35,7 +35,9 @@ export const NORMALIZE_PAINLESS = `
     if (keep || !idHead) { sb.append(seg); continue; }
     if (col <= 0) { sb.append('{id}'); continue; }
     String verb = seg.substring(col + 1);
-    String lv = verb.toLowerCase();
+    StringBuilder lb = new StringBuilder();
+    for (int i = 0; i < verb.length(); i++) { char c = verb.charAt(i); lb.append(c >= (char) 65 && c <= (char) 90 ? (char) (c + 32) : c); }
+    String lv = lb.toString();
     char v0 = verb.length() > 0 ? verb.charAt(0) : (char) 48;
     boolean ok = verb.length() >= 1 && verb.length() <= 24 && ((v0 >= (char) 97 && v0 <= (char) 122) || (v0 >= (char) 65 && v0 <= (char) 90));
     boolean vdigit = false; int sw = 0;

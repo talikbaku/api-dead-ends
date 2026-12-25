@@ -30,7 +30,10 @@ export function compareBaseline(r, base, opt = {}) {
   // be folded into {word}, and a Google-style verb was part of a bare {id}. Their keys are brought to today's form, they
   // are compared with area/risky words as words, and a run's `{id}:verb` may match their bare {id} (one way).
   const legacy = !(Number(base?.schemaVersion) >= BASELINE_SCHEMA);
-  const vocab = (legacy ? opt.legacyVocab : undefined) ?? opt.vocab ?? new Set();
+  // today's vocabulary for canonical keys and literal segments; 0.5.0's (whole spec segments) only to decide what an
+  // old baseline's {word} may stand for
+  const vocab = opt.vocab ?? new Set();
+  const oldVocab = opt.legacyVocab ?? vocab;
   const known = new Set((base?.shadow ?? []).map((/** @type {unknown} */ b) => (legacy ? upgradeKey(String(b)) : String(b))));
   // 1) Exact, or with every parameter name as {id} (`{order_id}:cancel` = `{id}:cancel`; two verbs must be equal).
   const knownParams = new Set([...known].map((b) => anyParam(b)));
@@ -39,27 +42,43 @@ export function compareBaseline(r, base, opt = {}) {
   // rules: spec words stay, others → {word}, first segment as hide treats it). Two literal segments never meet, so
   // /api/import → /api/export is still new. The cost of hiding: a {word} key also covers a new single-word sibling at
   // that position. Indexed by the canonical (all-hidden) key, then by which positions are literal: linear in practice.
-  /** @type {Map<string, { masks: Map<string, { items: string[][], cache: Map<string, Set<string>> }>, over: Array<{ mask: string, lits: string[] }> }>} */
+  /** @type {Map<string, { masks: Map<string, { items: string[][], cache: Map<string, Set<string>> }>, over: Map<string, Set<string>> }>} */
   const index = new Map();
-  for (const b of known) {
+  // old baselines: bucketed by a coarse key (every segment hidden with 0.5.0's words), then by which segments are
+  // literal (not {word}); per run-key pattern a set of projections (literal: decoded text; against a {word} of the run:
+  // the baseline segment hidden with today's words) — linear like the index below
+  /** @type {Map<string, Map<string, { items: Array<{ lit: string[], hid: string[] }>, cache: Map<string, Set<string>> }>>} */
+  const oldIndex = new Map();
+  if (legacy) for (const b of known) {
+    const segs = anyParam(b).split('/');
+    const mask = segs.map((x, i) => (i > 0 && x === '{word}' ? '0' : '1')).join('');
+    const c = canonKey(b, oldVocab, true);
+    const byMask = oldIndex.get(c) || new Map(); oldIndex.set(c, byMask);
+    const g = byMask.get(mask) || { items: [], cache: new Map() }; byMask.set(mask, g);
+    g.items.push({ lit: segs.map((x) => dec(x)), hid: segs.map((x, i) => (i > 0 && mask[i] === '1' ? anyParam(hideSegment(x, vocab, i === 1)) : x)) });
+  }
+  else for (const b of known) {
     const x = segInfo(b, vocab, legacy);
-    const e = index.get(x.canon) || { masks: new Map(), over: [] }; index.set(x.canon, e);
+    const e = index.get(x.canon) || { masks: new Map(), over: new Map() }; index.set(x.canon, e);
     let g = e.masks.get(x.mask);
     if (!g) {
-      // past the cap: kept as a plain list and compared one by one (slow only for such odd baselines)
-      if (e.masks.size >= MAX_MASKS) { e.over.push({ mask: x.mask, lits: x.lits }); continue; }
+      // past the cap: grouped by pattern, each group a set of its literal projections (still linear)
+      if (e.masks.size >= MAX_MASKS) { const o = e.over.get(x.mask) || new Set(); o.add(proj(x.lits, x.mask)); e.over.set(x.mask, o); continue; }
       g = { items: [], cache: new Map() }; e.masks.set(x.mask, g);
     }
     g.items.push(x.lits);
   }
   const anyWordMatch = (/** @type {string} */ k) => {
-    const x = segInfo(k, vocab, legacy);
+    if (legacy) return oldMatch(k);
+    const x = segInfo(k, vocab, false);
     const e = index.get(x.canon);
     if (!e) return false;
     const kWord = x.mask.includes('0');
-    for (const o of e.over) {
-      if (!kWord && !o.mask.includes('0')) continue;
-      if (x.lits.every((l, i) => x.mask[i] !== '1' || o.mask[i] !== '1' || l === o.lits[i])) return true;
+    for (const [maskB, set] of e.over) {
+      if (!kWord && !maskB.includes('0')) continue;
+      const both = [...x.mask].map((c, i) => (c === '1' && maskB[i] === '1' ? '1' : '0')).join('');
+      // the group's projections are on its own pattern: compare on the shared literal positions
+      for (const p of set) { const l = p.split('\u0000'); if (proj(l, both) === proj(x.lits, both)) return true; }
     }
     for (const [maskB, g] of e.masks) {
       if (!kWord && !maskB.includes('0')) continue; // two literal keys: only exact matches (step 1)
@@ -70,6 +89,25 @@ export function compareBaseline(r, base, opt = {}) {
     }
     return false;
   };
+  /** an old baseline key: equal segments, an old {word} for whatever 0.5.0 would have called a word, a {word} of the run
+   * for what hiding turns into it (today's words) @param {string} k */
+  function oldMatch(k) {
+    const segs = anyParam(k).split('/');
+    const byMask = oldIndex.get(canonKey(k, oldVocab, true));
+    if (!byMask) return false;
+    const kMask = segs.map((x, i) => (i > 0 && x.includes('{word}') ? '0' : '1')).join('');
+    const kWord = kMask.includes('0');
+    for (const [mask, g] of byMask) {
+      if (mask.length !== segs.length || (!kWord && !mask.includes('0'))) continue;
+      // positions where the baseline has {word}: the run segment must be a word as 0.5.0 saw words
+      if (![...mask].every((c, i) => c === '1' || hideSegment(segs[i], oldVocab, i === 1, { legacy: true }) === '{word}')) continue;
+      const pk = (/** @type {(i: number) => string} */ f) => [...mask].map((c, i) => (c === '1' ? f(i) : '')).join('\u0000');
+      let set = g.cache.get(kMask);
+      if (!set) { set = new Set(g.items.map((it) => pk((i) => (kMask[i] === '1' ? `L${it.lit[i]}` : `H${it.hid[i]}`)))); g.cache.set(kMask, set); }
+      if (set.has(pk((i) => (kMask[i] === '1' ? `L${dec(segs[i])}` : `H${segs[i]}`)))) return true;
+    }
+    return false;
+  }
   const match = (/** @type {string} */ k) => known.has(k) || knownParams.has(anyParam(k)) || anyWordMatch(k);
   const isKnown = (/** @type {string} */ k) => match(k) || (legacy && /\}:[^/]+/.test(k) && match(k.replace(/(\{(?!word\})[^{}/]+\}):[^/]+/g, '$1')));
   const newShadow = r.shadow.filter((s) => !isKnown(`${s.method} ${s.path}`));
@@ -98,11 +136,12 @@ function upgradeKey(key) {
  * literal segments. @param {string} key @param {Set<string>} vocab @param {boolean} legacy
  */
 function segInfo(key, vocab, legacy) {
-  const dec = (/** @type {string} */ x) => { try { return decodeURIComponent(x); } catch { return x; } };
   const segs = anyParam(key).split('/');
   const mask = segs.map((x, i) => (i > 0 && x.includes('{word}') ? '0' : '1')).join('');
   return { canon: canonKey(key, vocab, legacy), mask, lits: segs.map((x, i) => (mask[i] === '1' ? dec(x) : '')) };
 }
+/** @param {string} x */
+const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
 /** @param {string[]} lits @param {string} mask */
 const proj = (lits, mask) => lits.map((x, i) => (mask[i] === '1' ? x : '')).join('\u0000');
 

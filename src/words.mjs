@@ -103,7 +103,7 @@ export function hideSegment(seg, vocab, first = false, o = {}) {
   const col = d.indexOf(':');
   if (col > 0) {
     const head = d.slice(0, col), verb = d.slice(col + 1);
-    if (head === '{id}' || PARAM.test(head) || isIdSegment(head)) {
+    if (head !== '{word}' && (head === '{id}' || PARAM.test(head) || isIdSegment(head))) {
       const idPart = PARAM.test(head) && !foreignParam(head, vocab) ? head : '{id}';
       if (verb === '{word}') return `${idPart}:{word}`;
       if (!safeVerb(verb)) return '{id}';
