@@ -5,6 +5,22 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { collectErrors, traceKind, keepPoints, timelineStep, doubleRecordWarning, checkDoubleRecords } from '../src/adapters/errortexts.mjs';
 import { collectVlErrors, fetchVictoriaLogs } from '../src/adapters/vlogs.mjs';
+import { classify, overThreshold, overByCount, ruleText } from '../src/classify.mjs';
+import { loadSpec } from '../src/spec.mjs';
+import { toMarkdown, toJson } from '../src/report.mjs';
+import { toHtml } from '../src/html.mjs';
+import { dataOnlyReport } from '../src/envelope.mjs';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseDur, formatDur, summarizeDur, tookText, esRanges, vlBuckets, guessUnit, pickDuration, bucketOf } from '../src/duration.mjs';
+import { parseUsage, toCsv } from '../src/usage.mjs';
+import { buildQuery, parse as esParse } from '../src/adapters/elasticsearch.mjs';
+import { pickKibanaDuration } from '../src/adapters/kibana.mjs';
+import { computeWindows } from '../src/windows.mjs';
+import { specFromTraffic } from '../src/traffic.mjs';
+import { spawn } from 'node:child_process';
+import { burstOf, peakWindow, peakText, computeChanges } from '../src/changes.mjs';
 
 const BIN = new URL('../bin/api-dead-ends.mjs', import.meta.url).pathname;
 const cli = (...args) => spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8' });
@@ -191,15 +207,6 @@ test('fetch kibana --help lists --access-filter', () => {
 
 // ---------- 5. --error-count ----------
 
-import { classify, overThreshold, overByCount, ruleText } from '../src/classify.mjs';
-import { loadSpec } from '../src/spec.mjs';
-import { toMarkdown, toJson } from '../src/report.mjs';
-import { toHtml } from '../src/html.mjs';
-import { dataOnlyReport } from '../src/envelope.mjs';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 const SHOP = loadSpec({ openapi: '3.0.0', info: { title: 'Shop', version: '1' }, paths: { '/api/orders': { get: {}, post: {} }, '/api/orders/{id}': { get: {} }, '/api/cart': { get: {} } } });
 const row = (method, path, calls, st, extra = {}) => ({ method, path, calls, first_seen: '', last_seen: '', status: new Map(Object.entries(st)), ...extra });
 
@@ -236,12 +243,6 @@ test('cli report --error-count: validated, applied', () => {
 });
 
 // ---------- 3. request duration ----------
-
-import { parseDur, formatDur, summarizeDur, tookText, esRanges, vlBuckets, guessUnit, pickDuration, bucketOf } from '../src/duration.mjs';
-import { parseUsage, toCsv } from '../src/usage.mjs';
-import { buildQuery, parse as esParse } from '../src/adapters/elasticsearch.mjs';
-import { pickKibanaDuration } from '../src/adapters/kibana.mjs';
-import { computeWindows } from '../src/windows.mjs';
 
 test('duration buckets: strict parsing, additive, summary with a timeout hint', () => {
   assert.equal(formatDur(parseDur('30:4|0.1:120|bogus:9|2:-1|5:1.5|inf:2')), '0.1:120|30:4|inf:2');
@@ -361,9 +362,6 @@ test('cli: --duration-unit is checked', () => {
 
 // ---------- 4. report without a spec; 5xx on undocumented paths ----------
 
-import { specFromTraffic } from '../src/traffic.mjs';
-import { spawn } from 'node:child_process';
-
 const NOSPEC_CSV = 'method,path,calls,status\n'
   + 'GET,/api/orders,5000,200:4950|500:50\n'
   + 'POST,/api/orders,800,201:800\n'
@@ -456,8 +454,6 @@ test('mcp analyze_usage without spec: traffic only; errorCount applies', async (
 });
 
 // ---------- 6. hours vs minutes ----------
-
-import { burstOf, peakWindow, peakText, computeChanges } from '../src/changes.mjs';
 
 test('burstOf: one hour holds the 5xx and the next hour is quiet → burst; a rising trend or the last hour → not', () => {
   const h = (m) => Array.from({ length: 12 }, (_, i) => m[i] || 0);

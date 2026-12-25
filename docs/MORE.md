@@ -73,7 +73,7 @@ some-route-command | api-dead-ends spec from-routes - -o openapi.json   # - read
 
 | Class | Meaning |
 |---|---|
-| server errors | ≥ 1% **and** ≥ 10 responses are 5xx (`--error-share`, `--error-min`); smaller 5xx counts are listed separately |
+| server errors | ≥ 1% **and** ≥ 10 responses are 5xx (`--error-share`, `--error-min`), **or** at least `--error-count N` 5xx at any share (off by default; for busy endpoints where many 5xx stay under 1%, marked "over by count"); smaller 5xx counts are listed separately. 5xx on undocumented paths are listed here too, marked "not in the spec" |
 | client errors | ≥ 10% of calls end in 4xx other than 401/404 (validation, conflicts) |
 | possibly separate routes | a word in the path (`/orders/export`) landed on a parameter (`/orders/{id}`): check whether it is its own route |
 | `not_seen` | no calls in the window — a hint, **not a verdict**: it may be rare, or its traffic may not be logged |
@@ -85,6 +85,10 @@ some-route-command | api-dead-ends spec from-routes - -o openapi.json   # - read
 Noise is set aside: `OPTIONS`/`HEAD` preflights, scanners (`/wp-*`, `/.env`), and unknown paths that only ever returned 404/405.
 
 `report --out DIR` writes `report.md` and `report.json`; `report --json` prints the JSON (`schemaVersion` 2 since 0.4.0: twins appear as `PUT|PATCH`, folded paths contain `{word}`, `window.excludedToday` names the partial day that was left out).
+
+**Without a spec.** `report --usage usage.csv` (no `--spec`; MCP: neither `spec` nor `routes`) builds the endpoint list from the traffic itself, like `spec from-routes` does from a route list. Preflight, scanner paths and paths that only answered 404/405 stay noise. The report is labelled "traffic only, no spec": server errors, 5xx durations, spikes and "What changed today" work as usual; undocumented, not-called and deprecated sections are left out (they need a spec), and `--e2e`, `--baseline`, `--write-baseline` are refused. With no spec every word in a path is unknown, so `--words fold` folds a position only when it holds 20 or more different words (customer slugs), not 3; `--words hide` (the MCP default) turns every word into `{word}`, so pass `words: "fold"` there for distinct endpoints.
+
+**Request duration.** `fetch kibana`, `fetch victorialogs` and `fetch elasticsearch` can add how long requests took, as counts per fixed bucket (< 0.1 s, 0.1–0.5, 0.5–1, 1–2, 2–5, 5–10, 10–20, 20–30, 30–60 s, ≥ 60 s), never single values. Two optional columns at the end of the usage table: `dur` (all requests) and `dur5xx` (5xx only), written like `status` (`0.1:120|20:5`, the key is the bucket's upper bound in seconds, `inf` the last one). Tables without them work as before, and tools that do not know them ignore them. The field is detected among numeric fields (`event.duration` ns, `transaction.duration.us`, `request_time` s, `upstream_response_time` s, `latencies.request` ms, `duration_ms` ms, `took` ms, and `http.response.time`, `latency`, `duration`, `response_time`, `elapsed` whose unit is guessed from the median and printed); set it with `--duration-field F --duration-unit ns|us|ms|s` (`fetch elasticsearch`: only when given, default ms). nginx `upstream_response_time` with several values (`0.1, 0.2`) is skipped. The report shows **5xx took** (the 10th to 90th percentile bucket) for endpoints with 5xx, and **looks like a timeout** when at least 80% of an endpoint's 5xx fall into one bucket of 5 s or more. Prometheus presets: not yet.
 
 **Today.** With per-day data the report leaves today out (a partial day would lower every rate). The terminal summary, `report.md`, `report.html` and `report.json` say so; `--include-today` counts it.
 
@@ -110,7 +114,14 @@ A gateway logs every host it serves. Mixing them makes other apps' endpoints loo
 
 ### Error texts (`--errors`)
 
-`fetch victorialogs|kibana --errors errors.json` reads the application log lines that share a trace id with a failed (5xx) request. Since 0.4.0 it keeps only error-level records (`--error-level error`, the default; `warn` adds warnings; `any` turns the filter off). Without a level field it keeps only messages that look like errors (`--error-match` sets the pattern, VictoriaLogs). `--error-service a,b` keeps only those services' lines. A trace id seen on more than one access record is skipped, so a client that reuses a `traceparent` cannot pull other requests' logs into your report.
+`fetch victorialogs|kibana --errors errors.json` reads the application log lines that share a trace id with a failed (5xx) request. Since 0.4.0 it keeps only error-level records (`--error-level error`, the default; `warn` adds warnings; `any` turns the filter off). Without a level field it keeps only messages that look like errors (`--error-match` sets the pattern, VictoriaLogs). `--error-service a,b` keeps only those services' lines. A trace id seen on more than one access record is skipped, so a client that reuses a `traceparent` cannot pull other requests' logs into your report. `--access-filter` and `--exclude-filter` apply here too (the 5xx query and the check for reused trace ids). The 5xx count per endpoint is the number of distinct trace ids, and `errors.json` holds a 5xx timeline per endpoint (non-zero minutes only; coarser steps above 48 hours), from which the report says e.g. "86% of 5xx between 09:14 and 09:16 UTC".
+
+#### Two records per request
+
+Some logs write two records for a failed request: the access record and an error record with the same path and status (and the error text). Two effects:
+
+- **5xx in the usage table are doubled.** `fetch kibana` and `fetch victorialogs` compare 5xx records with distinct trace ids over the last hour (one count-only query). At 1.8 or more records per trace id they print a warning, and `errors.json` keeps the counts (`doubleRecords`), which the report shows. Fix it at the source with `--access-filter 'message.keyword:"<text of the access record>"'` (Kibana/Elasticsearch: `field:"value"`, `.keyword` for an exact match) or `--access-filter '<LogsQL filter>'` (VictoriaLogs), or drop the error record with `--exclude-filter`. Check first that every request has exactly one record that matches.
+- **Error texts.** Since 0.6.0 a trace id with exactly two records of one request — same path, same status, at most 5 s apart — is read once ("twin"), and its error text is taken from the record that has the error field (before, records with a status were never read, so these texts were lost). With `--access-filter`, two records that both pass the filter are two requests and the trace id is skipped. Any other trace id with several records is still skipped.
 
 #### What is not masked
 
@@ -122,6 +133,10 @@ Masking covers UUIDs, numbers, e-mails, IPs, JWTs, bearer/basic credentials, PEM
 - secrets under key names it does not know.
 
 Read `errors.json` before sharing a report, and keep `--errors` off production logs unless you narrowed it with `--error-service`.
+
+### Hours and minutes
+
+An hourly table cannot see inside an hour: a burst of a few seconds at 14:58 looks like "5xx up from 14:00". "What changed today" therefore calls the column **First hour with a jump**, and labels an endpoint **burst in one hour, not a trend** when at least 80% of today's 5xx fall into one hour and the next hour (already in the data) is quiet again. With `--errors`, the busiest few minutes come from the 5xx timeline in `errors.json`.
 
 ## Path templating
 

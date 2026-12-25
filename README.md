@@ -95,9 +95,9 @@ npx api-dead-ends fetch victorialogs --url http://localhost:9428 --service gatew
 npx api-dead-ends report --usage usage.csv --spec openapi.json --include-today --errors errors.json --tz America/New_York --out report/
 ```
 
-`--errors` reads only error-level records (or error-looking messages when there is no level field) from the traces of failed requests, skips trace ids shared by several requests, and masks IDs and secrets; narrow it to your app with `--error-service app` and read [what is not masked](docs/MORE.md#what-is-not-masked) before using it on production. One gateway serving several APIs? Add `--host api.example.com` (`fetch victorialogs` warns when it sees several hosts).
+`--errors` reads only error-level records (or error-looking messages when there is no level field) from the traces of failed requests, skips trace ids shared by several requests (two records of one request — access and error record — are read once), and masks IDs and secrets; narrow it to your app with `--error-service app` and read [what is not masked](docs/MORE.md#what-is-not-masked) before using it on production. One gateway serving several APIs? Add `--host api.example.com` (`fetch victorialogs` warns when it sees several hosts).
 
-The report then says which endpoints got 5xx today and **from which hour** (in your time zone too — compare with your release time), total traffic and peak req/s against the same hours before, endpoints whose **calls and 5xx went up together** (retries, client loops), new and vanished endpoints, and the **error texts** behind the 5xx (from the same traces, IDs masked).
+The report then says which endpoints got 5xx today and **the first hour with a jump** (in your time zone too — compare with your release time; a one-hour burst is labelled "not a trend", and the error texts add the busiest minutes), **how long the 5xx took** ("looks like a timeout" when most took the same 5 s or more; needs a duration field, detected by `fetch`), total traffic and peak req/s against the same hours before, endpoints whose **calls and 5xx went up together** (retries, client loops), new and vanished endpoints, and the **error texts** behind the 5xx (from the same traces, IDs masked).
 
 **Need a load test with the same mix?** [logs2k6](https://github.com/talikbaku/logs2k6) (early, v0.2) turns this hourly `usage.csv` into a k6 script with the real endpoint mix and the peak-hour rate. Hourly tables come from `fetch kibana|victorialogs`, `convert accesslog`, `query`/`convert prometheus` and `query`/`convert datadog-apm` with `--hourly` ([Datadog per hour](docs/SOURCES.md#datadog-apm-metrics-per-hour)).
 
@@ -138,15 +138,20 @@ An operation counts as covered only when at least one response was not 401, 403 
 
 ## Example report
 
-From the synthetic demo in [`examples/`](examples/) — [full report](examples/report/report.md):
+From the synthetic demo in [`examples/`](examples/) — [full report](examples/report/report.md), and the same traffic [without a spec](examples/report-no-spec/report.md):
 
 ```text
 ## Summary
-- 2 endpoints with server errors (5xx ≥ 1% of calls and ≥ 10 responses) — and 1,624 more 5xx on 3 endpoints below that threshold.
+- 5 endpoints with server errors (5xx ≥ 1% of calls and ≥ 10 responses, or ≥ 500 responses at any share) — and 406 more 5xx on 2 endpoints below that threshold.
+- 5xx that look like a timeout on POST /payments (30–60 s): at least 80% of their 5xx took about the same time.
 - 2 recent spikes: 5xx over the threshold in the last days and ≥ 3× the days before.
 - 1 endpoint with many client errors (4xx other than 401/404 ≥ 10%).
 - 3 undocumented endpoints called (not in the spec).
 - 3 endpoints not called in 30 days, 2 rare, 2 deprecated but still called. Confidence: low.
+
+## 5xx up today
+- POST /payments: 65 × 5xx (before 3), first hour with a jump 14:00 UTC — burst in one hour, not a trend;
+  95% of 5xx between 14:31 and 14:34 UTC (2026-11-24)
 ```
 
 ## By role
@@ -292,7 +297,8 @@ Exit codes: `0` ok · `1` check failed · `2` bad input.
 
 ```bash
 git clone https://github.com/talikbaku/api-dead-ends.git && cd api-dead-ends
-node bin/api-dead-ends.mjs report --usage examples/shop-usage-daily.csv --spec examples/shop.openapi.json --out /tmp/report   # then open /tmp/report/report.html
+node bin/api-dead-ends.mjs report --usage examples/shop-usage-hourly.csv --spec examples/shop.openapi.json --errors examples/shop-errors.json --error-count 500 --out /tmp/report   # then open /tmp/report/report.html
+node bin/api-dead-ends.mjs report --usage examples/shop-usage-hourly.csv --out /tmp/report-no-spec   # no spec: traffic only
 ```
 
 All data in `examples/` is synthetic.

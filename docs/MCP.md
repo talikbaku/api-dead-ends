@@ -38,7 +38,7 @@ The numbers never depend on AI. If you want an assistant to help read results an
 | `setup_plan` | commands per service for a source (same as `init --yes --dry-run`) | no |
 | `build_query` | the query to run in your observability tool | no |
 | `spec_from_routes` | minimal OpenAPI from a framework route list | only with `out`: a new `.json` inside the working directory |
-| `analyze_usage` | report as JSON: server errors (with share), below-threshold 5xx, client errors, undocumented, not called, deprecated in use; options `words` (`hide` default, `fold`, `show`), `twins` (`on`/`off`), `includeToday`, `e2e` + `e2eIgnore` | no |
+| `analyze_usage` | report as JSON: server errors (with share), below-threshold 5xx, client errors, undocumented, not called, deprecated in use; options `words` (`hide` default, `fold`, `show`), `twins` (`on`/`off`), `includeToday`, `e2e` + `e2eIgnore`, `errorCount` (a finding at N 5xx whatever the share). Without `spec` and `routes`: traffic only (`data.trafficOnly`; pass `words: "fold"`, since `hide` merges every word without a spec) | no |
 | `init` | non-interactive setup for a source | `api-dead-ends.config.json` + `.api-dead-ends/` (never overwrites) |
 | `write_report` | report.md / .json / .html (with windows and spikes when the usage has days) | only under `.api-dead-ends/` |
 
