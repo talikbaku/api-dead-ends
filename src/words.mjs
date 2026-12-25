@@ -4,7 +4,8 @@
 //   show — keep every path as it came (0.3.0 behaviour)
 //   fold — (default for the CLI) a segment position that carries several different words, with the same method and
 //          every other segment identical, becomes {word} and the calls are summed. A word seen on its own stays visible.
-//   hide — (default for agents: MCP, UTCP) every word that is not in the spec's vocabulary, after the first segment, becomes {word}.
+//   hide — (default for agents: MCP, UTCP, --data-only) every segment that is not spec vocabulary, an ID or (first segment) a
+//          common area name becomes {word} — see hideSegment().
 // Applied at report time only: usage.csv stays raw.
 
 import { addDur } from './duration.mjs';
@@ -43,6 +44,11 @@ export function specVocabulary(spec) {
 
 /** File extensions kept after a hidden word (`/{word}.json`). */
 const COMMON_EXT = new Set(['json', 'xml', 'csv', 'txt', 'html', 'htm', 'pdf', 'xlsx', 'xls', 'zip', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'js', 'css', 'map', 'yaml', 'yml', 'md', 'ics', 'rss', 'atom']);
+/** First path segments kept as they are under --words hide (an area of the app, not customer text). */
+export const AREA_NAMES = new Set(['api', 'apis', 'rest', 'graphql', 'gql', 'rpc', 'grpc', 'admin', 'internal', 'public', 'private', 'static', 'assets',
+  'health', 'healthz', 'ready', 'readyz', 'live', 'livez', 'metrics', 'status', 'auth', 'oauth', 'oauth2', 'login', 'logout', 'app', 'web', 'mobile',
+  'docs', 'swagger', 'openapi', 'ws', 'webhook', 'webhooks', 'callback', 'callbacks', 'files', 'uploads', 'images', 'img', 'media', 'cdn', 'v', 'service', 'services']);
+
 /** A word-ish part before an extension or a verb: letters, digits, `_`, `-`, at most 64 characters. */
 const PART = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -53,9 +59,11 @@ const PART = /^[A-Za-z0-9_-]{1,64}$/;
  * `<part>.<common extension>` → `{word}.json`, `<part>:<spec verb>` → `{word}:cancel` (a spec word part stays), and
  * anything else — a plain word, spaces, punctuation, non-ASCII letters, letters mixed with digits, other shapes —
  * becomes `{word}`. Idempotent: hiding a hidden segment changes nothing.
- * @param {string} seg @param {Set<string>} vocab from specVocabulary() @returns {string}
+ * The first segment of a path is also kept when it is a common area name (`api`, `admin`, `static` …).
+ * @param {string} seg @param {Set<string>} vocab from specVocabulary() @param {boolean} [first] the first path segment
+ * @returns {string}
  */
-export function hideSegment(seg, vocab) {
+export function hideSegment(seg, vocab, first = false) {
   if (!seg) return seg;
   if (seg === '{id}' || seg === '{word}') return seg;
   if (PARAM.test(seg)) return foreignParam(seg, vocab) ? '{id}' : seg;
@@ -65,10 +73,17 @@ export function hideSegment(seg, vocab) {
     try { d = decodeURIComponent(seg); } catch { return '{word}'; }
   }
   const low = d.toLowerCase();
+  if (first && AREA_NAMES.has(low)) return d;
   if (vocab.has(low)) return d === seg ? seg : d;
   if (/^v\d{1,3}$/i.test(d)) return seg;
   const parts = low.split(/[.:]/);
   if (parts.length > 1 && parts.every((x) => x && vocab.has(x))) return d;
+  // Google-style `<id>:<verb>` (123:cancel, {id}:cancel): the id part is an ID, the verb stays only if it is a spec word
+  const iv = /^([^:/]+):([A-Za-z][A-Za-z0-9_-]{0,63})$/.exec(d);
+  if (iv && (iv[1] === '{id}' || PARAM.test(iv[1]) || isIdSegment(iv[1]))) {
+    const idPart = PARAM.test(iv[1]) && !foreignParam(iv[1], vocab) ? iv[1] : '{id}';
+    return vocab.has(iv[2].toLowerCase()) ? `${idPart}:${iv[2]}` : '{word}';
+  }
   if (isIdSegment(d)) return '{id}';
   // a part: a spec word or {param} stays, {word}/{id} stays (idempotent), anything else is hidden
   const part = (/** @type {string} */ x) => (x === '{word}' || x === '{id}' || (PARAM.test(x) && !foreignParam(x, vocab)) ? x
@@ -85,15 +100,15 @@ export const hideInSegment = hideSegment;
 
 /**
  * Replace words that are not in the vocabulary with {word}, and parameter names that are not in the spec with {id}
- * (a `{name}` from Datadog APM can carry any text). The first segment is kept (it names the area: /api, /admin).
+ * (a `{name}` from Datadog APM can carry any text). The first segment too, unless it is spec vocabulary or a common area name (/api, /admin).
  * @param {string} path @param {Set<string>} vocab @returns {string}
  */
 export function maskWords(path, vocab) {
   let first = true;
   return String(path).split('/').map((seg) => {
     if (!seg) return seg;
-    if (first) { first = false; return seg; }
-    return hideSegment(seg, vocab);
+    const f = first; first = false;
+    return hideSegment(seg, vocab, f);
   }).join('/');
 }
 
@@ -134,8 +149,8 @@ export function foldWords(rows, spec, opt = {}) {
       let first = true;
       s.forEach((seg, j) => {
         if (!seg) return;
-        if (first) { first = false; return; }
-        const h = hideSegment(seg, vocab);
+        const f = first; first = false;
+        const h = hideSegment(seg, vocab, f);
         if (h === '{word}') mark.add(`${i}#${j}`);
         else if (h === '{id}' && seg !== '{id}') idMark.add(`${i}#${j}`);
         else if (h !== seg) partMark.set(`${i}#${j}`, h);

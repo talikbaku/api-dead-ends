@@ -63,7 +63,13 @@ export function templatePath(raw, opt = {}) {
   const keep = opt.keep;
   const p = stripUrl(raw)
     .split('/')
-    .map((s) => (keep?.has(s) || !isIdSegment(safeDecode(s)) ? s : '{id}'))
+    .map((s) => {
+      if (keep?.has(s)) return s;
+      // Google-style `<id>:<verb>` (/v1/orders/123:cancel): the id part becomes {id}, the verb stays
+      const iv = /^([^:]+):([A-Za-z][A-Za-z0-9_-]{0,63})$/.exec(s);
+      if (iv && isIdSegment(safeDecode(iv[1]))) return `{id}:${iv[2]}`;
+      return isIdSegment(safeDecode(s)) ? '{id}' : s;
+    })
     .join('/');
   return p.length > max ? p.slice(0, max) : p;
 }

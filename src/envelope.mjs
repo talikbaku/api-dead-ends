@@ -186,9 +186,44 @@ export function errorsAllowList(j, o = {}) {
       });
     }),
   });
+  if (Array.isArray(out.endpoints)) out.endpoints = mergeEndpoints(out.endpoints);
   // the note comes from validated fields only; texts left out → no "read before sharing"
   out.note = errorsNote(out, { includeTexts: !!o.includeTexts && !out.textsLeftOut });
   return out;
+}
+
+/**
+ * Error-text sections with the same method and path (after hiding words, /shops/a and /shops/b are both
+ * /shops/{word}) become one: counts and timelines summed, messages merged by text. @param {any[]} eps
+ */
+function mergeEndpoints(eps) {
+  /** @type {Map<string, any>} */
+  const by = new Map();
+  const add = (/** @type {number|undefined} */ a, /** @type {number|undefined} */ b) => (a == null && b == null ? undefined : (a || 0) + (b || 0));
+  for (const e of eps) {
+    const k = `${e.method} ${e.op || ''} ${e.path}`;
+    const m = by.get(k);
+    if (!m) { by.set(k, { ...e, ...(e.messages ? { messages: e.messages.map((/** @type {any} */ x) => ({ ...x })) } : {}), ...(e.timeline ? { timeline: { ...e.timeline, points: e.timeline.points.map((/** @type {any} */ p) => [...p]) } } : {}) }); continue; }
+    for (const f of ['errors5xx', 'records5xx', 'traces', 'messageCount']) { const v = add(m[f], e[f]); if (v !== undefined) m[f] = v; }
+    if (e.messages) {
+      m.messages ||= [];
+      for (const x of e.messages) {
+        const y = m.messages.find((/** @type {any} */ z) => z.text === x.text);
+        if (!y) m.messages.push({ ...x });
+        else { y.count = (y.count || 0) + (x.count || 0); if (x.firstSeen && (!y.firstSeen || x.firstSeen < y.firstSeen)) y.firstSeen = x.firstSeen; y.trace ||= x.trace; }
+      }
+      m.messages.sort((/** @type {any} */ p, /** @type {any} */ q) => (q.count || 0) - (p.count || 0));
+    }
+    if (e.timeline) {
+      if (!m.timeline) m.timeline = { ...e.timeline, points: e.timeline.points.map((/** @type {any} */ p) => [...p]) };
+      else {
+        const pts = new Map(m.timeline.points.map((/** @type {any} */ p) => [p[0], p[1]]));
+        for (const [t, c] of e.timeline.points) pts.set(t, (pts.get(t) || 0) + c);
+        m.timeline.points = [...pts].sort((p, q) => (p[0] < q[0] ? -1 : 1));
+      }
+    }
+  }
+  return [...by.values()];
 }
 
 /** Totals for agent output: without a spec the spec-only counts (undocumented, deprecated) say nothing and are left out. @param {any} r */

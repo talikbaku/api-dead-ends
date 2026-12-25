@@ -39,28 +39,15 @@ export function compareBaseline(r, base, opt = {}) {
 }
 
 /**
- * Whether `old` fits `cur` segment by segment: a segment of `cur` with {word} becomes an anchored pattern (literal
- * parts escaped, each {word} any text up to the next `/`), and what a {word} stands for must not be a spec word or a
- * parameter — hiding never turns those into {word}. Works for {word}.json, {word}:verb and spaced or encoded words.
+ * Whether `old` fits `cur` segment by segment: a hidden segment of `cur` (one with {word}) matches exactly the
+ * segments that hiding turns into it — the same rule as --words hide, so no pattern matching (and no ReDoS), no
+ * over-matching, and percent-encoded words compare as they are hidden.
  * @param {string} cur key with {word} segments @param {string} old the other key @param {Set<string>} [vocab]
  */
 function wordMatch(cur, old, vocab = new Set()) {
   const a = cur.split('/'), b = String(old).split('/');
   if (a.length !== b.length) return false;
-  return a.every((x, i) => {
-    if (x === b[i]) return true;
-    if (!x.includes('{word}')) return false;
-    // a whole {word} segment stands only for a segment that hiding turns into {word} (not {word}:cancel, not {id})
-    if (x === '{word}') return hideSegment(b[i], vocab) === '{word}' && b[i] !== '{id}';
-    const re = new RegExp(`^${x.split('{word}').map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([^/]{1,200})')}$`);
-    const m = re.exec(b[i]);
-    if (!m) return false;
-    return m.slice(1).every((c) => {
-      let d = c;
-      try { d = decodeURIComponent(c); } catch { /* opaque: compare as is */ }
-      return c === '{word}' || (!/[{}]/.test(c) && !vocab.has(d.toLowerCase()));
-    });
-  });
+  return a.every((x, i) => x === b[i] || (x.includes('{word}') && b[i] !== '{id}' && hideSegment(b[i], vocab, i === 1) === x));
 }
 
 /** Key with every named path parameter written as {id} ({word} stays: it stands for a folded word, not a parameter). @param {string} k */
