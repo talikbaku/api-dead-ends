@@ -389,10 +389,23 @@ test('report.html: accessible names with counts, wrapping tabs, focusable scroll
 test('report without a spec: summary counts pairs without noise; the traffic-only sentence is not repeated in the footer', () => {
   const rows = parseUsage('method,path,calls,status\nGET,/api/a,100,200:100\nPOST,/api/a,50,201:50\nOPTIONS,/api/a,30,204:30\n');
   const r = classify(rows, specFromTraffic(rows), { days: 1 });
-  assert.match(toMarkdown(r), /- 150 requests in 2 method\+path pairs \(2 endpoints\) in 1 day; 1 rare; noise set aside: 1 pair\./);
+  assert.match(toMarkdown(r), /- 180 requests in 2 method\+path pairs \(2 endpoints\) in 1 day; 1 rare; noise set aside: 1 pair\./);
   assert.ok(toHtml(r, {}).includes("(D.api.noSpec ? '' : ' ' + S.notVerdict)"));
 });
 
 test('top-level --help: --out writes report.html too', async () => {
   assert.match((await run(['--help'])).stdout, /--out DIR\s+write report\.md, report\.json and report\.html there/);
+});
+
+test('--data-only hides words in error-text paths too (with and without a spec)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-rev-'));
+  const slugs = ['north-bakery', 'blue-kiosk', 'tiny-garden', 'river-books', 'cozy-lamps'];
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\n' + slugs.map((s) => `GET,/api/shops/${s}/orders,200,200:150|500:50`).join('\n') + '\n');
+  writeFileSync(join(dir, 'e.json'), JSON.stringify({ note: 'n', endpoints: [{ method: 'GET', path: '/api/shops/north-bakery/orders', errors5xx: 50, messages: [{ text: 'x', count: 1 }] }] }));
+  writeFileSync(join(dir, 's.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'S', version: '1' }, paths: { '/api/shops/{shop}/orders': { get: {} } } }));
+  for (const extra of [[], ['--spec', 's.json']]) {
+    const r = await run(['report', '--usage', 'u.csv', '--days', '7', '--json', '--data-only', '--errors', 'e.json', ...extra], { cwd: dir });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes('north-bakery'), extra.join(' ') || 'no spec');
+  }
 });

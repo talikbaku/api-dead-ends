@@ -77,8 +77,9 @@ export async function fetchKibana(o) {
       || CANDIDATES[k].map((n) => [agg.has(n) ? n : `${n}.keyword`, cnt.get(n) ?? 0]).filter(([n, c]) => agg.has(String(n)) && Number(c) > 0).sort((a, b) => Number(b[1]) - Number(a[1]))[0]?.[0];
     const F = { methodField: pick('method', o.methodField), pathField: pick('path', o.pathField), statusField: pick('status', o.statusField) };
     if (!F.pathField) throw new Error(`no path field found for service "${o.service}" — pass --path-field`);
-    const dur = await pickKibanaDuration(search, { o, cnt, numeric, svcField, timeField, log });
-    log(`Fields: ${F.methodField} · ${F.pathField} · ${F.statusField}${dur ? ` · duration ${dur.field} in ${dur.unit}${dur.guessed ? ' (unit guessed from the values; --duration-unit to change)' : ''}` : ' · no duration field (--duration-field to set one)'}`);
+    let unclear = false; // a duration field whose unit could not be told: already explained in the log
+    const dur = await pickKibanaDuration(search, { o, cnt, numeric, svcField, timeField, log: (m) => { unclear = true; log(m); } });
+    log(`Fields: ${F.methodField} · ${F.pathField} · ${F.statusField}${dur ? ` · duration ${dur.field} in ${dur.unit}${dur.guessed ? ' (unit guessed from the values; --duration-unit to change)' : ''}` : unclear ? ' · no duration buckets (unit unclear, see above)' : ' · no duration field (--duration-field to set one)'}`);
     // Two records per failed request? (counts only; never stops the export)
     /** @type {any} */
     let doubleRecords = null;

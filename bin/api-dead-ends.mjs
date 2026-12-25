@@ -12,7 +12,7 @@ import { classify } from '../src/classify.mjs';
 import { runInit, UsageError } from '../src/setup/wizard.mjs';
 import { detectProject } from '../src/setup/detect.mjs';
 import { parseRoutesDetailed, routesToOpenApi } from '../src/routes.mjs';
-import { foldWords, WORD_MODES } from '../src/words.mjs';
+import { foldWords, WORD_MODES, maskWords, specVocabulary } from '../src/words.mjs';
 import { e2eCoverage, E2E_IGNORE } from '../src/e2e.mjs';
 import { dataOnlyReport } from '../src/envelope.mjs';
 import { toMarkdown, toJson, toTerminal } from '../src/report.mjs';
@@ -90,7 +90,7 @@ Commands:
       --error-share P     … and at least P% of calls (default 1)
       --error-count N     … or at least N 5xx at any share (default off): a busy endpoint with many 5xx under 1%
       --e2e               E2E coverage: covered only by a response other than 401/403/404 (--e2e-ignore 401,403,404)
-      --words MODE        literal words in undocumented paths: fold (default), hide, show
+      --words MODE        literal words in undocumented paths: fold (default; hide with --data-only), hide, show
       --twins on|off      count a PUT/PATCH pair on one path as one operation (default: on for route-derived specs)
       --data-only         with --json: an escaped, untrusted-data envelope for AI agents (no error texts unless
                           --include-error-texts)
@@ -266,7 +266,7 @@ not-called endpoints need a spec, and --e2e, --baseline, --write-baseline are re
   --e2e             E2E coverage: an operation is covered only by a response other than --e2e-ignore (default 401,403,404);
                     counts today's partial day too
   --words fold|hide|show   literal words in undocumented paths (customer slugs…): fold repeated ones into {word} (default),
-                    hide every word not in the spec, or show them as logged
+                    hide every word not in the spec (default with --data-only), or show them as logged
   --twins on|off    one operation for a PUT/PATCH pair on the same path (default: on for specs from spec from-routes/from-next)
   --data-only       with --json / --out: escaped, untrusted-data envelope for AI agents (report.agent.json)
   --include-error-texts   keep error texts in the --data-only output (off by default)`,
@@ -734,7 +734,7 @@ try {
       { ignore: v['e2e-ignore'] ? String(v['e2e-ignore']).split(',').map((x) => Number(x.trim())).filter(Boolean) : E2E_IGNORE }) : null;
     const excludedToday = win?.excludedDay || null;
     const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz, e2e, excludedToday, folded, words: wordMode,
-      errors: v.errors ? errorsFile(JSON.parse(await readFile(v.errors, 'utf8'))) : null,
+      errors: v.errors ? errorsFile(JSON.parse(await readFile(v.errors, 'utf8')), wordMode) : null,
       probe: v.probe ? JSON.parse(await readFile(v.probe, 'utf8')) : null,
       duplicates: v.duplicates ? JSON.parse(await readFile(v.duplicates, 'utf8')) : null };
     const md = toMarkdown(r, extra);
@@ -767,11 +767,15 @@ try {
   process.exit(2);
 }
 
-function errorsFile(/** @type {any} */ j) {
+function errorsFile(/** @type {any} */ j, /** @type {string} */ words) {
   if (!j || !Array.isArray(j.endpoints)) fail(`${v.errors} is not an error-texts file (from fetch kibana|victorialogs --errors).`);
   // error texts carry the logged path; the changes table the spec operation: note which operation each one is
+  const vocab = words === 'hide' && spec ? specVocabulary(spec) : null;
   for (const e of j.endpoints) {
-    const op = spec && e && typeof e.method === 'string' && typeof e.path === 'string' ? matchOp(spec.ops, e.method, e.path) : null;
+    if (!e || typeof e.method !== 'string' || typeof e.path !== 'string') continue;
+    const op = spec ? matchOp(spec.ops, e.method, e.path) : null;
+    // --words hide (the default for --data-only): the logged path loses its words too, like every other path
+    if (vocab) e.path = maskWords(e.path, vocab);
     if (op && op.path !== e.path) e.op = op.path;
   }
   return j;

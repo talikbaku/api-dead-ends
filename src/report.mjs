@@ -77,7 +77,7 @@ export function toMarkdown(r, opt = {}) {
   if ((opt.spikes || []).length) L.push(`- **${pl(opt.spikes.length, 'recent spike')}**: 5xx over the threshold in the last days and ≥ 3× the days before.`);
   if (t.clientErrors) L.push(`- **${pl(t.clientErrors, 'endpoint')} with many client errors** (4xx other than 401/404 ≥ 10%).`);
   if (noSpec) {
-    L.push(`- ${n(t.requests - (t.noiseRequests || 0))} requests in ${pl(t.rows - (t.noise || 0), 'method+path pair')} (${pl(t.operations, 'endpoint')}) in ${winTxt}${r.window.from ? `, ${day(r.window.from)} – ${day(r.window.to)}` : ''}${t.rare ? `; ${t.rare} rare` : ''}${t.noise ? `; noise set aside: ${pl(t.noise, 'pair')}` : ''}.`, '');
+    L.push(`- ${n(t.requests)} requests in ${pl(t.rows - (t.noise || 0), 'method+path pair')} (${pl(t.operations, 'endpoint')}) in ${winTxt}${r.window.from ? `, ${day(r.window.from)} – ${day(r.window.to)}` : ''}${t.rare ? `; ${t.rare} rare` : ''}${t.noise ? `; noise set aside: ${pl(t.noise, 'pair')}` : ''}.`, '');
     L.push('> **Traffic only, no spec.** The endpoints come from the usage table itself, so this report shows errors, durations and changes, but cannot say which endpoints are undocumented or not called. Pass `--spec` (or build one with `spec from-routes`) for those.', '');
     const om = Number(/** @type {any} */ (r.api).omittedEndpoints) || 0;
     if (om) L.push(`> **${pl(om, 'more endpoint')} left out**: a report without a spec keeps the ${n(t.operations)} busiest endpoints (those with 5xx first). Thousands of distinct paths usually mean IDs or words that were not folded.`, '');

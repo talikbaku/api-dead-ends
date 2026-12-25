@@ -76,7 +76,7 @@ const TOOLS = [
   {
     name: 'write_report',
     title: 'Write report files',
-    description: 'Same input as analyze_usage; writes report.md, report.json and report.html into a folder under .api-dead-ends/ (git-ignored by init). Returns the paths and the summary.',
+    description: 'Same input as analyze_usage; writes report.md, report.json and report.html into a folder under .api-dead-ends/ (git-ignored by init). Returns the paths and the summary. Without a spec, words are hidden so different routes can merge: pass a spec or routes, or words "fold" if the user agrees to share path words.',
     inputSchema: { type: 'object', required: ['out'], properties: {
       out: str('Folder under .api-dead-ends/, e.g. .api-dead-ends/orders/report'),
       spec: str('OpenAPI/Swagger path (JSON or YAML); optional (without spec and routes: traffic only). Without spec and routes, words are hidden (the default) so different routes can merge: pass a spec or routes, or words \"fold\" if the user agrees to share path words. Error texts, "What changed today" and burst labels need the CLI (report --errors on an hourly table)'), routes: str('Or a framework route list'), usage: str('Usage table path'),
@@ -123,7 +123,7 @@ const TOOLS = [
   {
     name: 'analyze_usage',
     title: 'Analyze a usage table',
-    description: 'Compare a usage table (CSV/JSON from `convert` or `fetch`) or a saved source response with the spec or a route list (or, with neither, on its own: traffic only). Returns totals, server errors (with share; rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ errorCount at any share), 5xx below threshold, client errors, undocumented and possibly-undocumented endpoints, not-seen endpoints.',
+    description: 'Compare a usage table (CSV/JSON from `convert` or `fetch`) or a saved source response with the spec or a route list (or, with neither, on its own: traffic only). Returns totals, server errors (with share; rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ errorCount at any share), 5xx below threshold, client errors, undocumented and possibly-undocumented endpoints, not-seen endpoints. Without a spec, words are hidden so different routes can merge: pass a spec or routes, or words "fold" if the user agrees to share path words.',
     inputSchema: { type: 'object', properties: {
       spec: str('OpenAPI/Swagger path (JSON or YAML). Optional: without spec and routes the result is traffic only (errors, durations; no undocumented or not-seen lists, data.trafficOnly = true). Without spec and routes, words are hidden (the default) so different routes can merge: pass a spec or routes, or words \"fold\" if the user agrees to share path words: /api/orders and /api/carts both become /api/{word}'), routes: str('Alternatively: a framework route list (routes.txt/json)'), usage: str('Usage table path (method,path,calls,…)'),
       response: str('Alternatively: a saved source response to convert first'), source: { type: 'string', enum: Object.keys(ADAPTERS) },

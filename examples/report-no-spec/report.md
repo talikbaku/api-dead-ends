@@ -6,7 +6,7 @@
 - **5xx that look like a timeout** on POST `/api/v1/payments` (30–60 s): at least 80% of their 5xx took about the same time.
 - **2 recent spikes**: 5xx over the threshold in the last days and ≥ 3× the days before.
 - **1 endpoint with many client errors** (4xx other than 401/404 ≥ 10%).
-- 4,134,178 requests in 26 method+path pairs (26 endpoints) in 30 days, 2026-10-26 – 2026-11-24; 2 rare; noise set aside: 4 pairs.
+- 4,210,932 requests in 26 method+path pairs (26 endpoints) in 30 days, 2026-10-26 – 2026-11-24; 2 rare; noise set aside: 4 pairs.
 
 > **Traffic only, no spec.** The endpoints come from the usage table itself, so this report shows errors, durations and changes, but cannot say which endpoints are undocumented or not called. Pass `--spec` (or build one with `spec from-routes`) for those.
 
