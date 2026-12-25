@@ -13,7 +13,7 @@
 
 **Website:** [talik.dev/api-dead-ends](https://talik.dev/api-dead-ends/)
 
-OpenAPI vs real traffic: compares your spec (or your framework's route list) with request counts from your logs, APM or metrics, and finds unused API endpoints, endpoints not called in production, shadow APIs and zombie APIs — an API inventory from facts. Local, never changes your code, zero dependencies, any language.
+OpenAPI vs real traffic: compares your spec (or your framework's route list) with request counts from your logs, APM or metrics, and finds unused API endpoints, endpoints not called in production, shadow APIs and zombie APIs — an API inventory from facts. No spec yet? It still reports errors, timeouts and what changed today from the traffic alone. Local, never changes your code, zero dependencies, any language.
 
 **Install** (Node.js 20+, no dependencies):
 
@@ -26,7 +26,7 @@ Claude Code: `/plugin marketplace add talikbaku/api-dead-ends` → `/plugin inst
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/report-dark.svg">
-  <img src="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/report-light.svg" width="720" alt="api-dead-ends in a terminal: recent 5xx spikes, endpoints with server errors, undocumented endpoints, endpoints not called in 30 days, and deprecated endpoints that are still called">
+  <img src="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/report-light.svg" width="720" alt="api-dead-ends in a terminal: what changed today with the hour and minutes of a 5xx burst, recent 5xx spikes, endpoints with server errors, 5xx that look like a timeout, undocumented endpoints, endpoints not called in 30 days, and deprecated endpoints that are still called">
 </picture>
 
 ## Don't want to read? Copy this into Claude Code or Cursor
@@ -45,11 +45,13 @@ Short docs: https://github.com/talikbaku/api-dead-ends/blob/main/llms.txt
 
 | | Finding | Example |
 |---|---|---|
-| ✖ | **Broken** — share of 5xx per endpoint, plus endpoints with many client errors (4xx) | `POST /promo/apply` — 23% of calls end in 500 |
+| ✖ | **Broken** — share of 5xx per endpoint, plus endpoints with many client errors (4xx); `--error-count N` also catches busy endpoints with many 5xx under 1% | `POST /promo/apply` — 23% of calls end in 500 |
+| ⏱ | **Looks like a timeout** — how long the 5xx took, when most of them took about the same 5 s or more (needs a duration field) | `POST /payments` — 5xx took 30–60 s |
+| Δ | **What changed today** — 5xx up against the same hours before, the first hour with a jump and the busiest minutes (hourly table) | `POST /payments` — burst at 14:00 UTC, not a trend |
 | ! | **Undocumented (shadow)** — called in production, missing from the spec | `GET /api/v1/products/{id}/reviews` — 34,507 calls |
 | ○ | **Not called** in the window — with the window length and a confidence level | `POST /orders/{id}/repeat` — 0 calls in 30 days |
 | ↓ | **Deprecated but still called** | `GET /legacy/catalog` — 6,826 calls |
-| ▲ | **Recent spikes** — over the 5xx threshold in the last 7/3/1 days and ≥ 3× the days before, hidden by the period average | `POST /payments` — 2.4% 5xx in the last day vs 0.2% before |
+| ▲ | **Recent spikes** — over the 5xx threshold in the last 7/3/1 days and ≥ 3× the days before, hidden by the period average | `POST /payments` — 2.4% 5xx in the last day vs 0.04% before |
 | ⧉ | **Duplicates** — the same request several times per page load (`probe`), repeated POST/PATCH from one client (access logs) | `GET /api/me` ×3 on `/` |
 | ∅ | **Not logged** — endpoints the ingress/APM sees but app logs miss (`coverage`), "do not log" settings in code (`logging-check`), and marked test requests on staging you can't find in your logs (`logging-probe`) | `location /health { access_log off; }` |
 
@@ -114,7 +116,7 @@ npx api-dead-ends report --usage usage.csv --spec openapi.json --days 15 --out r
 
 **Front end:** `npx api-dead-ends probe https://your-site --spec openapi.json` opens the site in a browser (needs Playwright) and finds calls sent several times per page, broken and slow calls.
 
-**No OpenAPI spec?** Ask your framework for its route list (`rails routes`, `flask routes`, Spring `/actuator/mappings`, Gin debug output, Laravel `route:list`…):
+**No OpenAPI spec?** Leave `--spec` out: the report then covers errors, timeouts and changes, but not undocumented or not-called endpoints ([example](examples/report-no-spec/report.md)). For those, ask your framework for its route list (`rails routes`, `flask routes`, Spring `/actuator/mappings`, Gin debug output, Laravel `route:list`…):
 
 ```bash
 bin/rails routes | npx api-dead-ends spec from-routes - -o openapi.json   # pipe it: nothing raw is saved

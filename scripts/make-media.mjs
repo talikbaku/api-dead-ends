@@ -5,7 +5,9 @@
 // Animated SVG uses only CSS (GitHub renders <img> SVGs without scripts or external fonts).
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT = ROOT + 'docs/media/';
@@ -60,17 +62,25 @@ ${body}
 }
 
 // 1. Real `report` run on the synthetic Shop API example.
-const r = spawnSync(process.execPath, [ROOT + 'bin/api-dead-ends.mjs', 'report', '--usage', 'examples/shop-usage-daily.csv', '--spec', 'examples/shop.openapi.json', '--out', 'examples/report'],
+// Written to a temp folder: examples/report belongs to make-examples.mjs.
+const tmp = mkdtempSync(join(tmpdir(), 'ade-media-'));
+const r = spawnSync(process.execPath, [ROOT + 'bin/api-dead-ends.mjs', 'report', '--usage', 'examples/shop-usage-hourly.csv', '--spec', 'examples/shop.openapi.json', '--errors', 'examples/shop-errors.json', '--out', tmp],
   { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+rmSync(tmp, { recursive: true, force: true });
 if (r.status !== 0) throw new Error(r.stderr);
 const out = r.stderr.trimEnd().split('\n').filter((l) => !/^Note: Node/.test(l))
-  .map((l) => l.replace(' → examples/report/report.md', ' → report/report.md'))
-  .flatMap((l) => (l.length > 92 && l.includes(', rare') ? [l.slice(0, l.indexOf(', rare') + 1), '  ' + l.slice(l.indexOf(', rare') + 2)] : [l]));
-const color = (l) => (/^[✖▲]/.test(l) ? { color: 'red', bold: true } : /^[!↓]/.test(l) ? { color: 'yellow', bold: true } : /^○/.test(l) ? { color: 'cyan', bold: true } : /^\s+…/.test(l) ? { color: 'dim' } : /operations:|deprecated in use|→ report/.test(l) ? { color: 'green' } : {});
+  .map((l) => l.replace(` → ${tmp}/report.md`, ' → report/report.md'))
+  .flatMap((l) => {
+    if (l.length <= 98) return [l];
+    if (l.includes(', rare')) return l.split(/(?<=,) (?=rare)/).map((p, i) => (i ? '  ' + p : p));
+    return l.split(/(?<=,) (?=burst)|(?<=;) /).map((p, i) => (i ? ' '.repeat(44) + p : p));
+  });
+const color = (l) => (/^[✖▲Δ⏱]/.test(l) ? { color: 'red', bold: true } : /^[!↓]/.test(l) ? { color: 'yellow', bold: true } : /^○/.test(l) ? { color: 'cyan', bold: true } : /^\s+…/.test(l) ? { color: 'dim' } : /operations:|deprecated in use|→ report/.test(l) ? { color: 'green' } : {});
 terminal({
   title: 'api-dead-ends — your traffic vs your OpenAPI spec',
-  command: 'npx api-dead-ends report --usage usage.csv --spec openapi.json --out report/',
+  command: 'npx api-dead-ends report --usage usage.csv --spec openapi.json --errors errors.json --out report/',
   lines: out.map((text) => ({ text, ...color(text) })),
+  width: 830,
   file: 'report',
 });
 console.log('report-{light,dark}.svg');
