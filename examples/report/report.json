@@ -8,24 +8,24 @@
   "window": {
     "days": 30,
     "from": "2026-10-26T00:00:00.000Z",
-    "to": "2026-11-24T00:00:00.000Z",
+    "to": "2026-11-24T23:00:00.000Z",
     "confidence": "low",
     "excludedToday": null
   },
   "totals": {
     "operations": 26,
-    "requests": 4210931,
+    "requests": 4210932,
     "rows": 30,
     "used": 19,
     "rare": 2,
     "not_seen": 3,
     "deprecated_in_use": 2,
     "shadow": 3,
-    "shadowRequests": 36278,
+    "shadowRequests": 36279,
     "noise": 4,
     "noiseRequests": 76754,
-    "serverErrors": 2,
-    "serverErrorsBelowThreshold": 3,
+    "serverErrors": 5,
+    "serverErrorsBelowThreshold": 2,
     "clientErrors": 1,
     "ambiguous": 0,
     "twinsMerged": 0
@@ -33,7 +33,8 @@
   "thresholds": {
     "rare": 100,
     "errorShare": 0.01,
-    "errorMin": 10
+    "errorMin": 10,
+    "errorCount": 500
   },
   "endpoints": [
     {
@@ -44,11 +45,22 @@
       "class": "used",
       "calls": 1116763,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
-        "200": 1116763
+        "200": 1116112,
+        "503": 651
       },
-      "errors5xx": 0,
+      "errors5xx": 651,
+      "dur5xx": {
+        "0.5": 71
+      },
+      "took5xx": {
+        "n": 71,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      },
       "periodicHint": false
     },
     {
@@ -59,7 +71,7 @@
       "class": "used",
       "calls": 711787,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 703765,
         "404": 8022
@@ -75,12 +87,23 @@
       "class": "used",
       "calls": 223226,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 222127,
         "504": 1099
       },
       "errors5xx": 1099,
+      "dur5xx": {
+        "5": 411,
+        "10": 526
+      },
+      "took5xx": {
+        "n": 937,
+        "range": "2–10 s",
+        "top": "5–10 s",
+        "topShare": 0.561,
+        "timeout": false
+      },
       "periodicHint": false
     },
     {
@@ -91,7 +114,7 @@
       "class": "used",
       "calls": 253879,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 253879
       },
@@ -106,7 +129,7 @@
       "class": "used",
       "calls": 330589,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 330589
       },
@@ -121,7 +144,7 @@
       "class": "used",
       "calls": 141185,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 140317,
         "400": 868
@@ -137,7 +160,7 @@
       "class": "rare",
       "calls": 53,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T07:00:00.000Z",
       "status": {
         "200": 53
       },
@@ -152,7 +175,7 @@
       "class": "used",
       "calls": 85101,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 85101
       },
@@ -167,12 +190,22 @@
       "class": "used",
       "calls": 80385,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "201": 80072,
         "500": 313
       },
       "errors5xx": 313,
+      "dur5xx": {
+        "0.5": 34
+      },
+      "took5xx": {
+        "n": 34,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      },
       "periodicHint": false
     },
     {
@@ -183,7 +216,7 @@
       "class": "used",
       "calls": 140150,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 139029,
         "404": 1121
@@ -199,12 +232,22 @@
       "class": "used",
       "calls": 4459,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 4114,
         "500": 345
       },
       "errors5xx": 345,
+      "dur5xx": {
+        "0.5": 37
+      },
+      "took5xx": {
+        "n": 37,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      },
       "periodicHint": false
     },
     {
@@ -228,12 +271,23 @@
       "class": "used",
       "calls": 76078,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
-        "200": 75866,
-        "502": 212
+        "200": 75985,
+        "502": 93
       },
-      "errors5xx": 212,
+      "errors5xx": 93,
+      "dur5xx": {
+        "30": 5,
+        "60": 65
+      },
+      "took5xx": {
+        "n": 70,
+        "range": "30–60 s",
+        "top": "30–60 s",
+        "topShare": 0.929,
+        "timeout": true
+      },
       "periodicHint": false
     },
     {
@@ -244,7 +298,7 @@
       "class": "used",
       "calls": 170876,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 170876
       },
@@ -259,7 +313,7 @@
       "class": "used",
       "calls": 1056,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T22:00:00.000Z",
       "status": {
         "200": 1056
       },
@@ -274,7 +328,7 @@
       "class": "used",
       "calls": 91537,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 82216,
         "401": 8175,
@@ -291,7 +345,7 @@
       "class": "used",
       "calls": 217128,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 171466,
         "401": 45662
@@ -307,7 +361,7 @@
       "class": "used",
       "calls": 414655,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 414655
       },
@@ -322,7 +376,7 @@
       "class": "used",
       "calls": 5951,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 5097,
         "400": 854
@@ -338,12 +392,23 @@
       "class": "used",
       "calls": 24541,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 18790,
         "500": 5751
       },
       "errors5xx": 5751,
+      "dur5xx": {
+        "1": 90,
+        "0.5": 357
+      },
+      "took5xx": {
+        "n": 447,
+        "range": "0.1–1 s",
+        "top": "0.1–0.5 s",
+        "topShare": 0.799,
+        "timeout": false
+      },
       "periodicHint": false
     },
     {
@@ -410,7 +475,7 @@
       "class": "deprecated_in_use",
       "calls": 6826,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T22:00:00.000Z",
       "status": {
         "200": 6826
       },
@@ -439,33 +504,61 @@
       "path": "/api/v1/products/{id}/reviews",
       "calls": 34507,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "200": 34507
       },
-      "kind": "path_not_in_spec"
+      "dur": {
+        "1": 58,
+        "0.1": 2791,
+        "0.5": 515
+      },
+      "kind": "path_not_in_spec",
+      "errors5xx": 0
     },
     {
       "method": "POST",
       "path": "/api/v1/orders/{id}/retry",
-      "calls": 1251,
+      "calls": 1252,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T22:00:00.000Z",
       "status": {
-        "200": 1251
+        "200": 1199,
+        "500": 52
       },
-      "kind": "path_not_in_spec"
+      "dur": {
+        "1": 25,
+        "0.5": 105
+      },
+      "dur5xx": {
+        "0.5": 5
+      },
+      "kind": "path_not_in_spec",
+      "errors5xx": 52,
+      "took5xx": {
+        "n": 5,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      },
+      "undocumented": true
     },
     {
       "method": "GET",
       "path": "/api/v2/products",
       "calls": 520,
       "first_seen": "2026-11-16T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T22:00:00.000Z",
       "status": {
         "200": 520
       },
-      "kind": "path_not_in_spec"
+      "dur": {
+        "0.1": 149,
+        "0.5": 23
+      },
+      "kind": "path_not_in_spec",
+      "errors5xx": 0
     }
   ],
   "noise": [
@@ -474,9 +567,14 @@
       "path": "/api/v1/orders",
       "calls": 75367,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T23:00:00.000Z",
       "status": {
         "204": 75367
+      },
+      "dur": {
+        "1": 1395,
+        "2": 282,
+        "0.5": 3889
       },
       "kind": "preflight"
     },
@@ -485,9 +583,13 @@
       "path": "/wp-login.php",
       "calls": 847,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T22:00:00.000Z",
       "status": {
         "404": 847
+      },
+      "dur": {
+        "0.1": 69,
+        "0.5": 1
       },
       "kind": "probe"
     },
@@ -496,9 +598,12 @@
       "path": "/.env",
       "calls": 311,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T21:00:00.000Z",
       "status": {
         "404": 311
+      },
+      "dur": {
+        "0.1": 24
       },
       "kind": "probe"
     },
@@ -507,9 +612,12 @@
       "path": "/api/v1/prodcuts",
       "calls": 229,
       "first_seen": "2026-10-26T00:00:00.000Z",
-      "last_seen": "2026-11-24T00:00:00.000Z",
+      "last_seen": "2026-11-24T22:00:00.000Z",
       "status": {
         "404": 229
+      },
+      "dur": {
+        "0.1": 26
       },
       "kind": "not_found_only"
     }
@@ -519,33 +627,95 @@
       "method": "POST",
       "path": "/promo/apply",
       "calls": 24541,
-      "errors5xx": 5751
+      "errors5xx": 5751,
+      "took5xx": {
+        "n": 447,
+        "range": "0.1–1 s",
+        "top": "0.1–0.5 s",
+        "topShare": 0.799,
+        "timeout": false
+      }
     },
     {
       "method": "DELETE",
       "path": "/orders/{id}",
       "calls": 4459,
-      "errors5xx": 345
-    }
-  ],
-  "errorsBelow": [
+      "errors5xx": 345,
+      "took5xx": {
+        "n": 37,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/orders/{id}/retry",
+      "calls": 1252,
+      "errors5xx": 52,
+      "undocumented": true,
+      "took5xx": {
+        "n": 5,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      }
+    },
     {
       "method": "GET",
       "path": "/products/search",
       "calls": 223226,
-      "errors5xx": 1099
+      "errors5xx": 1099,
+      "took5xx": {
+        "n": 937,
+        "range": "2–10 s",
+        "top": "5–10 s",
+        "topShare": 0.561,
+        "timeout": false
+      }
     },
+    {
+      "method": "GET",
+      "path": "/products",
+      "calls": 1116763,
+      "errors5xx": 651,
+      "took5xx": {
+        "n": 71,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      }
+    }
+  ],
+  "errorsBelow": [
     {
       "method": "POST",
       "path": "/orders",
       "calls": 80385,
-      "errors5xx": 313
+      "errors5xx": 313,
+      "took5xx": {
+        "n": 34,
+        "range": "0.1–0.5 s",
+        "top": "0.1–0.5 s",
+        "topShare": 1,
+        "timeout": false
+      }
     },
     {
       "method": "POST",
       "path": "/payments",
       "calls": 76078,
-      "errors5xx": 212
+      "errors5xx": 93,
+      "took5xx": {
+        "n": 70,
+        "range": "30–60 s",
+        "top": "30–60 s",
+        "topShare": 0.929,
+        "timeout": true
+      }
     }
   ],
   "clientErrors": [
@@ -629,36 +799,36 @@
           36347
         ],
         "errors5xx": [
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
+          19,
+          19,
+          25,
+          23,
+          22,
+          21,
+          22,
+          20,
+          22,
+          23,
+          21,
+          20,
+          24,
+          22,
+          20,
+          21,
+          21,
+          22,
+          21,
+          25,
+          20,
+          24,
+          20,
+          20,
+          20,
+          21,
+          22,
+          24,
+          24,
+          23
         ]
       },
       "GET /products/{id}": {
@@ -1514,8 +1684,8 @@
           2,
           1,
           2,
-          56,
-          68,
+          2,
+          3,
           65
         ]
       },
@@ -2011,40 +2181,40 @@
           42,
           33,
           35,
-          44,
+          45,
           50
         ],
         "errors5xx": [
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
+          2,
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          1,
+          1,
+          2,
+          2
         ]
       },
       "GET /wp-login.php": {
@@ -2595,12 +2765,367 @@
       "calls": 2676,
       "errors5xx": 65,
       "share": 0.02428998505231689,
-      "wholeShare": 0.0020026702269692926,
+      "wholeShare": 0.00038146099561319857,
       "before": "days before the window"
     }
   ],
+  "changes": {
+    "today": "2026-11-24",
+    "upToHour": 23,
+    "previousDays": [
+      "2026-11-23",
+      "2026-11-22"
+    ],
+    "totals": {
+      "calls": 143078,
+      "callsBefore": 129523.5,
+      "e5": 249,
+      "e5Before": 676
+    },
+    "perHour": [
+      {
+        "hour": 0,
+        "calls": 2234,
+        "callsBefore": 2028.5,
+        "e5": 7,
+        "e5Before": 15.5
+      },
+      {
+        "hour": 1,
+        "calls": 2230,
+        "callsBefore": 2024.5,
+        "e5": 5,
+        "e5Before": 13.5
+      },
+      {
+        "hour": 2,
+        "calls": 2203,
+        "callsBefore": 1995,
+        "e5": 2,
+        "e5Before": 9
+      },
+      {
+        "hour": 3,
+        "calls": 2194,
+        "callsBefore": 1987.5,
+        "e5": 1,
+        "e5Before": 8.5
+      },
+      {
+        "hour": 4,
+        "calls": 2232,
+        "callsBefore": 2025.5,
+        "e5": 6,
+        "e5Before": 13.5
+      },
+      {
+        "hour": 5,
+        "calls": 2218,
+        "callsBefore": 2005,
+        "e5": 3,
+        "e5Before": 10.5
+      },
+      {
+        "hour": 6,
+        "calls": 3924,
+        "callsBefore": 3549.5,
+        "e5": 3,
+        "e5Before": 16.5
+      },
+      {
+        "hour": 7,
+        "calls": 5620,
+        "callsBefore": 5095,
+        "e5": 10,
+        "e5Before": 30
+      },
+      {
+        "hour": 8,
+        "calls": 7150,
+        "callsBefore": 6475,
+        "e5": 11,
+        "e5Before": 36
+      },
+      {
+        "hour": 9,
+        "calls": 8457,
+        "callsBefore": 7656.5,
+        "e5": 8,
+        "e5Before": 37.5
+      },
+      {
+        "hour": 10,
+        "calls": 9553,
+        "callsBefore": 8650.5,
+        "e5": 10,
+        "e5Before": 42
+      },
+      {
+        "hour": 11,
+        "calls": 10409,
+        "callsBefore": 9430,
+        "e5": 16,
+        "e5Before": 51
+      },
+      {
+        "hour": 12,
+        "calls": 10894,
+        "callsBefore": 9864,
+        "e5": 12,
+        "e5Before": 50
+      },
+      {
+        "hour": 13,
+        "calls": 11047,
+        "callsBefore": 10004,
+        "e5": 11,
+        "e5Before": 49
+      },
+      {
+        "hour": 14,
+        "calls": 10979,
+        "callsBefore": 9887.5,
+        "e5": 81,
+        "e5Before": 53.5
+      },
+      {
+        "hour": 15,
+        "calls": 10404,
+        "callsBefore": 9420.5,
+        "e5": 14,
+        "e5Before": 50
+      },
+      {
+        "hour": 16,
+        "calls": 9555,
+        "callsBefore": 8653,
+        "e5": 10,
+        "e5Before": 42.5
+      },
+      {
+        "hour": 17,
+        "calls": 8454,
+        "callsBefore": 7652.5,
+        "e5": 8,
+        "e5Before": 37
+      },
+      {
+        "hour": 18,
+        "calls": 7152,
+        "callsBefore": 6478.5,
+        "e5": 12,
+        "e5Before": 36
+      },
+      {
+        "hour": 19,
+        "calls": 5594,
+        "callsBefore": 5064.5,
+        "e5": 5,
+        "e5Before": 24
+      },
+      {
+        "hour": 20,
+        "calls": 3922,
+        "callsBefore": 3549,
+        "e5": 3,
+        "e5Before": 16
+      },
+      {
+        "hour": 21,
+        "calls": 2232,
+        "callsBefore": 2025.5,
+        "e5": 6,
+        "e5Before": 13.5
+      },
+      {
+        "hour": 22,
+        "calls": 2225,
+        "callsBefore": 2013,
+        "e5": 4,
+        "e5Before": 12
+      },
+      {
+        "hour": 23,
+        "calls": 2196,
+        "callsBefore": 1989,
+        "e5": 1,
+        "e5Before": 9
+      }
+    ],
+    "load": {
+      "peakHour": 13,
+      "peakRps": 3.068611111111111,
+      "peakHourBefore": 13,
+      "peakRpsBefore": 2.778888888888889
+    },
+    "errorsUp": [
+      {
+        "method": "POST",
+        "path": "/payments",
+        "inSpec": true,
+        "calls": 2676,
+        "callsBefore": 2336,
+        "e5": 65,
+        "e5Before": 2.5,
+        "e4": 0,
+        "e4Before": 0,
+        "firstErrorHour": 14,
+        "burst": true,
+        "burstHour": 14,
+        "hourly5xx": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          65,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "peakRps": 0.07333333333333333
+      }
+    ],
+    "clientErrorsUp": [],
+    "loadAndErrors": [],
+    "callsUp": [],
+    "callsDown": [],
+    "appeared": [],
+    "vanished": [],
+    "note": "Today (UTC day) 00:00–23:59 UTC against the same hours on 2026-11-23, 2026-11-22 (average per hour over the days that have it). The data has no exact last-seen times: if it was exported mid-hour, the last hour is partial."
+  },
+  "errors": {
+    "since": "last 24 h",
+    "note": "Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.",
+    "fields": {
+      "trace": "trace.id",
+      "error": "error.message",
+      "level": "log.level"
+    },
+    "twinTraces": 59,
+    "doubleRecords": {
+      "window": "last 1 h",
+      "records5xx": 46,
+      "traces": 23,
+      "ratio": 2,
+      "doubled": true
+    },
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/api/v1/payments",
+        "errors5xx": 65,
+        "records5xx": 130,
+        "traces": 65,
+        "messages": [
+          {
+            "text": "payment provider: no response within {n} ms, giving up",
+            "count": 52,
+            "firstSeen": "2026-11-24T14:06:12.000Z",
+            "trace": "{example-trace-1}"
+          },
+          {
+            "text": "charge {token} failed: upstream connect error or disconnect/reset before headers",
+            "count": 13,
+            "firstSeen": "2026-11-24T14:31:02.000Z",
+            "trace": "{example-trace-2}"
+          }
+        ],
+        "timeline": {
+          "stepMinutes": 1,
+          "points": [
+            [
+              "2026-11-24T14:06",
+              2
+            ],
+            [
+              "2026-11-24T14:31",
+              38
+            ],
+            [
+              "2026-11-24T14:32",
+              20
+            ],
+            [
+              "2026-11-24T14:33",
+              3
+            ],
+            [
+              "2026-11-24T14:52",
+              1
+            ]
+          ]
+        },
+        "op": "/payments"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/products",
+        "errors5xx": 22,
+        "records5xx": 22,
+        "traces": 22,
+        "messages": [
+          {
+            "text": "search index replica {n} not ready, retry later",
+            "count": 22,
+            "firstSeen": "2026-11-24T00:41:09.000Z",
+            "trace": "{example-trace-3}"
+          }
+        ],
+        "timeline": {
+          "stepMinutes": 1,
+          "points": [
+            [
+              "2026-11-24T00:41",
+              1
+            ],
+            [
+              "2026-11-24T03:12",
+              2
+            ],
+            [
+              "2026-11-24T07:55",
+              3
+            ],
+            [
+              "2026-11-24T11:20",
+              4
+            ],
+            [
+              "2026-11-24T15:02",
+              5
+            ],
+            [
+              "2026-11-24T19:44",
+              4
+            ],
+            [
+              "2026-11-24T22:30",
+              3
+            ]
+          ]
+        },
+        "op": "/products"
+      }
+    ]
+  },
   "tool": {
     "name": "api-dead-ends",
-    "version": "0.4.0"
+    "version": "0.5.0"
   }
 }

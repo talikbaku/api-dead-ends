@@ -1,0 +1,113 @@
+{
+  "since": "last 24 h",
+  "note": "Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.",
+  "fields": {
+    "trace": "trace.id",
+    "error": "error.message",
+    "level": "log.level"
+  },
+  "twinTraces": 59,
+  "doubleRecords": {
+    "window": "last 1 h",
+    "records5xx": 46,
+    "traces": 23,
+    "ratio": 2,
+    "doubled": true
+  },
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/api/v1/payments",
+      "errors5xx": 65,
+      "records5xx": 130,
+      "traces": 65,
+      "messages": [
+        {
+          "text": "payment provider: no response within {n} ms, giving up",
+          "count": 52,
+          "firstSeen": "2026-11-24T14:06:12.000Z",
+          "trace": "{example-trace-1}"
+        },
+        {
+          "text": "charge {token} failed: upstream connect error or disconnect/reset before headers",
+          "count": 13,
+          "firstSeen": "2026-11-24T14:31:02.000Z",
+          "trace": "{example-trace-2}"
+        }
+      ],
+      "timeline": {
+        "stepMinutes": 1,
+        "points": [
+          [
+            "2026-11-24T14:06",
+            2
+          ],
+          [
+            "2026-11-24T14:31",
+            38
+          ],
+          [
+            "2026-11-24T14:32",
+            20
+          ],
+          [
+            "2026-11-24T14:33",
+            3
+          ],
+          [
+            "2026-11-24T14:52",
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/products",
+      "errors5xx": 22,
+      "records5xx": 22,
+      "traces": 22,
+      "messages": [
+        {
+          "text": "search index replica {n} not ready, retry later",
+          "count": 22,
+          "firstSeen": "2026-11-24T00:41:09.000Z",
+          "trace": "{example-trace-3}"
+        }
+      ],
+      "timeline": {
+        "stepMinutes": 1,
+        "points": [
+          [
+            "2026-11-24T00:41",
+            1
+          ],
+          [
+            "2026-11-24T03:12",
+            2
+          ],
+          [
+            "2026-11-24T07:55",
+            3
+          ],
+          [
+            "2026-11-24T11:20",
+            4
+          ],
+          [
+            "2026-11-24T15:02",
+            5
+          ],
+          [
+            "2026-11-24T19:44",
+            4
+          ],
+          [
+            "2026-11-24T22:30",
+            3
+          ]
+        ]
+      }
+    }
+  ]
+}

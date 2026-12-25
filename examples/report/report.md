@@ -2,14 +2,55 @@
 
 ## Summary
 
-- **2 endpoints with server errors** (5xx ≥ 1% of calls and ≥ 10 responses) — **and 1,624 more 5xx on 3 endpoints below that threshold**.
+- **5 endpoints with server errors** (5xx ≥ 1% of calls and ≥ 10 responses, or ≥ 500 responses at any share) — **and 406 more 5xx on 2 endpoints below that threshold**.
+- **5xx that look like a timeout** on POST `/payments` (30–60 s): at least 80% of their 5xx took about the same time.
 - **2 recent spikes**: 5xx over the threshold in the last days and ≥ 3× the days before.
 - **1 endpoint with many client errors** (4xx other than 401/404 ≥ 10%).
 - **3 undocumented endpoints** called (not in the spec).
 - **3 endpoints not called** in 30 days, 2 rare, 2 deprecated but still called. Confidence: **low**.
-- 4,210,931 requests in 30 method+path pairs, 2026-10-26 – 2026-11-24. Operations documented in the spec: 26 (undocumented ones are counted separately above).
+- 4,210,932 requests in 30 method+path pairs, 2026-10-26 – 2026-11-24. Operations documented in the spec: 26 (undocumented ones are counted separately above).
 
 > "Not called" means not seen in this window — not "dead". Monthly jobs, partners and old clients may call less often, and endpoints that do not log are invisible. Treat it as a recommendation to check, never as a reason to delete.
+
+## What changed today (2026-11-24, 00:00–23:59 UTC vs the same hours before)
+
+Today (UTC day) 00:00–23:59 UTC against the same hours on 2026-11-23, 2026-11-22 (average per hour over the days that have it). The data has no exact last-seen times: if it was exported mid-hour, the last hour is partial.
+
+|  | Today | Before (avg) | Change |
+|---|---|---|---|
+| Requests | 143,078 | 129,524 | +10% |
+| 5xx | 249 | 676 | -63% |
+
+Load: peak 3.1 req/s at 13:00 UTC (before: 2.8 req/s at 13:00 UTC).
+
+## 5xx up today
+
+Hours are the finest step of an hourly table: a burst of a few seconds shows as a jump in its hour. "Burst" = at least 80% of today's 5xx in one hour and the next hour quiet again. Minutes come from the error texts (`--errors`), when given.
+
+| Method | Path | 5xx today | Before (avg) | First hour with a jump | Shape | Calls change |
+|---|---|---:|---|---|---|---:|
+| POST | `/payments` | 65 | 3 | 14:00 UTC | burst in one hour, not a trend (14:00 UTC); 95% of 5xx between 14:31 and 14:34 UTC (2026-11-24) | +15% |
+
+## Error texts
+
+Error records in the same traces as the 5xx responses (up to 300 traces per endpoint), last 24 h; log.level = error; any service; trace ids shared by several requests skipped; two records of one request read once; 5xx = distinct trace ids. Digits, UUIDs, e-mails and secret-looking values masked.
+
+> **Two records per failed request?** In the last hour before the export, 46 5xx records carried 23 distinct trace ids (2 per request). 5xx counts in the usage table may be about doubled: fetch again with `--access-filter` so each request is counted once.
+
+### POST `/api/v1/payments` — 65 × 5xx
+
+95% of 5xx between 14:31 and 14:34 UTC (2026-11-24).
+
+| Error (digits and IDs masked) | Records | First seen | Example trace |
+|---|---:|---|---|
+| payment provider: no response within {n} ms, giving up | 52 | 2026-11-24 14:06:12 | `{example-trace-1}` |
+| charge {token} failed: upstream connect error or disconnect/reset before headers | 13 | 2026-11-24 14:31:02 | `{example-trace-2}` |
+
+### GET `/api/v1/products` — 22 × 5xx
+
+| Error (digits and IDs masked) | Records | First seen | Example trace |
+|---|---:|---|---|
+| search index replica {n} not ready, retry later | 22 | 2026-11-24 00:41:09 | `{example-trace-3}` |
 
 ## Recent spikes
 
@@ -18,24 +59,26 @@ Over the threshold in a recent window and at least 3× the 5xx share of the days
 | Method | Path | Window | 5xx | Share | Days before |
 |---|---|---|---:|---:|---|
 | GET | `/products/search` | last 3 days | 937 | 4.30% | 0.08% |
-| POST | `/payments` | last 1 day | 65 | 2.43% | 0.20% |
+| POST | `/payments` | last 1 day | 65 | 2.43% | 0.04% |
 
 ## Server errors
 
-Rule: 5xx ≥ 1% of calls **and** ≥ 10 responses (change with `--error-share`, `--error-min`).
+Rule: 5xx ≥ 1% of calls and ≥ 10 responses, or ≥ 500 responses at any share (change with `--error-share`, `--error-min`, `--error-count`).
 
-| Method | Path | Calls | 5xx | Share | Statuses |
-|---|---|---:|---:|---:|---|
-| POST | `/promo/apply` | 24,541 | 5,751 | 23.43% | 200:18790 500:5751 |
-| DELETE | `/orders/{id}` | 4,459 | 345 | 7.74% | 200:4114 500:345 |
+| Method | Path | Calls | 5xx | Share | 5xx took | Statuses | Note |
+|---|---|---:|---:|---:|---|---|---|
+| POST | `/promo/apply` | 24,541 | 5,751 | 23.43% | 0.1–1 s | 200:18790 500:5751 |  |
+| DELETE | `/orders/{id}` | 4,459 | 345 | 7.74% | 0.1–0.5 s | 200:4114 500:345 |  |
+| POST | `/api/v1/orders/{id}/retry` | 1,252 | 52 | 4.15% | 0.1–0.5 s | 200:1199 500:52 | not in the spec |
+| GET | `/products/search` | 223,226 | 1,099 | 0.49% (over by count) | 2–10 s | 200:222127 504:1099 |  |
+| GET | `/products` | 1,116,763 | 651 | 0.06% (over by count) | 0.1–0.5 s | 200:1116112 503:651 |  |
 
 ## Other endpoints with 5xx (below the threshold)
 
-| Method | Path | Calls | 5xx | Share |
-|---|---|---:|---:|---:|
-| GET | `/products/search` | 223,226 | 1,099 | 0.49% |
-| POST | `/orders` | 80,385 | 313 | 0.39% |
-| POST | `/payments` | 76,078 | 212 | 0.28% |
+| Method | Path | Calls | 5xx | Share | 5xx took |
+|---|---|---:|---:|---:|---|
+| POST | `/orders` | 80,385 | 313 | 0.39% | 0.1–0.5 s |
+| POST | `/payments` | 76,078 | 93 | 0.12% | 30–60 s — looks like a timeout (93% in 30–60 s) |
 
 ## Per day: endpoints with 5xx
 
@@ -107,8 +150,8 @@ Calls and 5xx for each day (UTC), for every endpoint above. All endpoints: `perD
 | 2026-11-19 | 2,815 | 2 |
 | 2026-11-20 | 2,767 | 1 |
 | 2026-11-21 | 1,936 | 2 |
-| 2026-11-22 | 2,103 | 56 |
-| 2026-11-23 | 2,569 | 68 |
+| 2026-11-22 | 2,103 | 2 |
+| 2026-11-23 | 2,569 | 3 |
 | 2026-11-24 | 2,676 | 65 |
 
 ### POST `/promo/apply`
@@ -181,6 +224,76 @@ Calls and 5xx for each day (UTC), for every endpoint above. All endpoints: `perD
 | 2026-11-23 | 147 | 10 |
 | 2026-11-24 | 160 | 16 |
 
+### POST `/api/v1/orders/{id}/retry`
+
+| Date | Calls | 5xx |
+|---|---:|---:|
+| 2026-10-26 | 48 | 2 |
+| 2026-10-27 | 41 | 2 |
+| 2026-10-28 | 41 | 2 |
+| 2026-10-29 | 44 | 2 |
+| 2026-10-30 | 50 | 2 |
+| 2026-10-31 | 31 | 1 |
+| 2026-11-01 | 28 | 1 |
+| 2026-11-02 | 41 | 2 |
+| 2026-11-03 | 50 | 2 |
+| 2026-11-04 | 46 | 2 |
+| 2026-11-05 | 50 | 2 |
+| 2026-11-06 | 45 | 2 |
+| 2026-11-07 | 31 | 1 |
+| 2026-11-08 | 31 | 1 |
+| 2026-11-09 | 41 | 2 |
+| 2026-11-10 | 48 | 2 |
+| 2026-11-11 | 47 | 2 |
+| 2026-11-12 | 42 | 2 |
+| 2026-11-13 | 49 | 2 |
+| 2026-11-14 | 35 | 1 |
+| 2026-11-15 | 32 | 1 |
+| 2026-11-16 | 44 | 2 |
+| 2026-11-17 | 43 | 2 |
+| 2026-11-18 | 47 | 2 |
+| 2026-11-19 | 42 | 2 |
+| 2026-11-20 | 42 | 2 |
+| 2026-11-21 | 33 | 1 |
+| 2026-11-22 | 35 | 1 |
+| 2026-11-23 | 45 | 2 |
+| 2026-11-24 | 50 | 2 |
+
+### GET `/products`
+
+| Date | Calls | 5xx |
+|---|---:|---:|
+| 2026-10-26 | 41,995 | 19 |
+| 2026-10-27 | 40,491 | 19 |
+| 2026-10-28 | 44,468 | 25 |
+| 2026-10-29 | 42,670 | 23 |
+| 2026-10-30 | 37,800 | 22 |
+| 2026-10-31 | 28,883 | 21 |
+| 2026-11-01 | 27,138 | 22 |
+| 2026-11-02 | 42,227 | 20 |
+| 2026-11-03 | 44,596 | 22 |
+| 2026-11-04 | 40,728 | 23 |
+| 2026-11-05 | 38,539 | 21 |
+| 2026-11-06 | 44,759 | 20 |
+| 2026-11-07 | 30,393 | 24 |
+| 2026-11-08 | 27,371 | 22 |
+| 2026-11-09 | 38,021 | 20 |
+| 2026-11-10 | 41,007 | 21 |
+| 2026-11-11 | 42,836 | 21 |
+| 2026-11-12 | 42,089 | 22 |
+| 2026-11-13 | 36,118 | 21 |
+| 2026-11-14 | 28,499 | 25 |
+| 2026-11-15 | 31,024 | 20 |
+| 2026-11-16 | 36,584 | 24 |
+| 2026-11-17 | 41,908 | 20 |
+| 2026-11-18 | 36,390 | 20 |
+| 2026-11-19 | 38,707 | 20 |
+| 2026-11-20 | 36,688 | 21 |
+| 2026-11-21 | 26,535 | 22 |
+| 2026-11-22 | 30,653 | 24 |
+| 2026-11-23 | 41,299 | 24 |
+| 2026-11-24 | 36,347 | 23 |
+
 ### POST `/orders`
 
 | Date | Calls | 5xx |
@@ -227,7 +340,7 @@ Calls and 5xx for each day (UTC), for every endpoint above. All endpoints: `perD
 | Method | Path | Calls | Why | Statuses |
 |---|---|---:|---|---|
 | GET | `/api/v1/products/{id}/reviews` | 34,507 | path not in spec | 200:34507 |
-| POST | `/api/v1/orders/{id}/retry` | 1,251 | path not in spec | 200:1251 |
+| POST | `/api/v1/orders/{id}/retry` | 1,252 | path not in spec | 200:1199 500:52 |
 | GET | `/api/v2/products` | 520 | path not in spec | 200:520 |
 
 ## Not called in 30 days
@@ -256,7 +369,7 @@ Calls and 5xx for each day (UTC), for every endpoint above. All endpoints: `perD
 
 | Method | Path | Calls | 5xx | Statuses |
 |---|---|---:|---:|---|
-| GET | `/products` | 1,116,763 | 0 | 200:1116763 |
+| GET | `/products` | 1,116,763 | 651 | 200:1116112 503:651 |
 | GET | `/products/{id}` | 711,787 | 0 | 200:703765 404:8022 |
 | GET | `/users/me` | 414,655 | 0 | 200:414655 |
 | GET | `/cart` | 330,589 | 0 | 200:330589 |
@@ -269,7 +382,7 @@ Calls and 5xx for each day (UTC), for every endpoint above. All endpoints: `perD
 | POST | `/auth/login` | 91,537 | 0 | 200:82216 401:8175 429:1146 |
 | GET | `/orders` | 85,101 | 0 | 200:85101 |
 | POST | `/orders` | 80,385 | 313 | 201:80072 500:313 |
-| POST | `/payments` | 76,078 | 212 | 200:75866 502:212 |
+| POST | `/payments` | 76,078 | 93 | 200:75985 502:93 |
 | POST | `/promo/apply` | 24,541 | 5,751 | 200:18790 500:5751 |
 | PATCH | `/users/me` | 5,951 | 0 | 200:5097 400:854 |
 | DELETE | `/orders/{id}` | 4,459 | 345 | 200:4114 500:345 |
