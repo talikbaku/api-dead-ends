@@ -9,7 +9,7 @@ import { addDur, summarizeDur } from './duration.mjs';
 /** @typedef {import('./spec.mjs').Operation} Operation */
 
 const PROBE = [
-  /^\/(wp-|wordpress|xmlrpc\.php|(phpmyadmin|pma)(\/|$)|cgi-bin|vendor\/phpunit)/i,
+  /^\/(wp-|wordpress|xmlrpc\.php|phpmyadmin|pma(\/|$)|cgi-bin|vendor\/phpunit)/i,
   /(^|\/)\.(env|git|svn|aws|ds_store|htaccess)(\/|$)/i,
   /^\/(robots\.txt|favicon\.ico|sitemap\.xml|security\.txt|\.well-known)(\/|$)/i,
   /^\/(env|config|metrics|actuator|server-status|healthz?|ready|live|status)$/i,

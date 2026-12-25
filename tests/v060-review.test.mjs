@@ -403,7 +403,7 @@ test('report without a spec: summary counts pairs like the spec report, noise se
   const rows = parseUsage('method,path,calls,status\nGET,/api/a,100,200:100\nPOST,/api/a,50,201:50\nOPTIONS,/api/a,30,204:30\n');
   const r = classify(rows, specFromTraffic(rows), { days: 1 });
   assert.match(toMarkdown(r), /- 180 requests in 3 method\+path pairs \(2 endpoints; 1 noise pair, 30 requests set aside\) in 1 day; 1 rare\./);
-  assert.ok(toHtml(r, {}).includes("(D.api.noSpec ? '' : ' ' + S.notVerdict)"));
+  assert.ok(!toHtml(r, {}).includes("' ' + S.notVerdict); //"), 'the footer does not repeat the not-called hint');
 });
 
 test('top-level --help: --out writes report.html too', async () => {

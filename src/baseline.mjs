@@ -21,8 +21,11 @@ export function compareBaseline(r, base, opt = {}) {
   // Parameter names do not matter: baselines written before 0.5.0 saved every parameter as {id} ({order_id} now keeps its name).
   const knownParams = new Set([...known].map((b) => anyParam(String(b))));
   // A {word} segment (words folded or hidden at report time) matches any word in older baselines that kept the literal.
+  // Both ways: a baseline written with words hidden ({word}) matches a run that shows or folds them, and the other way.
+  const withWord = [...known].filter((b) => String(b).includes('{word}'));
   const isKnown = (/** @type {string} */ k) => known.has(k) || knownParams.has(anyParam(k))
-    || (k.includes('{word}') && [...known].some((b) => wordMatch(k, b)));
+    || (k.includes('{word}') && [...known].some((b) => wordMatch(k, b)))
+    || withWord.some((b) => wordMatch(String(b), k));
   const newShadow = r.shadow.filter((s) => !isKnown(`${s.method} ${s.path}`));
   const prevDep = new Map((base?.deprecatedInUse ?? []).map((/** @type {any} */ d) => [d.key, d.calls]));
   const depGrowth = r.endpoints
@@ -32,7 +35,7 @@ export function compareBaseline(r, base, opt = {}) {
   return { fail, newShadow, depGrowth };
 }
 
-/** @param {string} cur key with {word} segments @param {string} old baseline key */
+/** Whether `lit` fits `pat` segment by segment, a {word} in `pat` standing for any word. @param {string} cur key with {word} segments @param {string} old the other key */
 function wordMatch(cur, old) {
   const a = cur.split('/'), b = String(old).split('/');
   if (a.length !== b.length) return false;

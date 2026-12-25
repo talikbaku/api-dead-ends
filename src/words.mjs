@@ -9,7 +9,8 @@
 
 import { addDur } from './duration.mjs';
 import { matchOp } from './spec.mjs';
-import { isNoiseCandidate } from './classify.mjs';
+import { noiseKind } from './classify.mjs';
+import { addRow } from './usage.mjs';
 
 /** A literal word: letters, `_` and `-`, 2–41 characters (the same shape classify.mjs treats as a word on a parameter). */
 export const WORD = /^[a-z][a-z_-]{1,40}$/i;
@@ -51,7 +52,7 @@ export function maskWords(path, vocab) {
 /**
  * @param {any[]} rows usage rows (with or without day/hour)
  * @param {{ ops: any[], base?: string }} spec loaded spec
- * @param {{ mode?: 'fold'|'hide'|'show', minSiblings?: number }} [opt]
+ * @param {{ mode?: 'fold'|'hide'|'show', minSiblings?: number, keepPreflight?: boolean }} [opt] keepPreflight: as given to classify
  * @returns {{ rows: any[], folded: Array<{ method: string, pattern: string, values: number, calls: number }> }}
  */
 export function foldWords(rows, spec, opt = {}) {
@@ -59,8 +60,14 @@ export function foldWords(rows, spec, opt = {}) {
   if (mode === 'show' || !rows.length) return { rows, folded: [] };
   const MIN = Math.max(2, opt.minSiblings ?? 3);
   const vocab = specVocabulary(spec);
-  // Only undocumented rows; scanner paths and preflight stay as they are so noise is still recognised.
-  const cand = rows.map((r) => !isNoiseCandidate(r) && !matchOp(spec.ops, r.method, r.path));
+  // Only undocumented rows. Preflight and scanner paths stay as they are so noise is still recognised — but only rows
+  // that really end up as noise (judged over the whole table, like classify does: a scanner-looking path that answered
+  // 2xx, or OPTIONS/HEAD with --keep-preflight, is an endpoint and loses its words like any other).
+  /** @type {Map<string, any>} */
+  const whole = new Map();
+  for (const r of rows) addRow(whole, { ...r, day: undefined, hour: undefined }, { template: false });
+  const noise = new Set([...whole.values()].filter((x) => noiseKind(x, true, { keepPreflight: opt.keepPreflight })).map((x) => `${x.method} ${x.path}`));
+  const cand = rows.map((r) => !noise.has(`${r.method} ${r.path}`) && !matchOp(spec.ops, r.method, r.path));
   /** @type {Array<string[] | null>} */
   const segs = rows.map((r, i) => (cand[i] ? String(r.path).split('/') : null));
   const isWord = (/** @type {string} */ s) => WORD.test(s) && !vocab.has(s.toLowerCase());

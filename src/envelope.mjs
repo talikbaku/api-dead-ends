@@ -77,6 +77,34 @@ export function envelope(tool, data, opt = {}) {
   };
 }
 
+const num = (/** @type {unknown} */ x) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
+const pick = (/** @type {Record<string, unknown>} */ o) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined));
+
+/**
+ * errors.json rebuilt from the fields the tool writes (allow-list): a hand-written file with other keys cannot pass
+ * free text on. Error texts (`messages`) only with `includeTexts`; otherwise `messageCount`.
+ * @param {any} j @param {{ includeTexts?: boolean }} [o] @returns {any}
+ */
+export function errorsAllowList(j, o = {}) {
+  if (!j || typeof j !== 'object' || !Array.isArray(j.endpoints)) return null;
+  const str = (/** @type {unknown} */ x, /** @type {number} */ n) => (typeof x === 'string' ? stripUnsafe(x, n) : undefined);
+  const dr = j.doubleRecords && typeof j.doubleRecords === 'object' ? j.doubleRecords : null;
+  return pick({
+    since: str(j.since, 40), note: str(j.note, 400), twinTraces: num(j.twinTraces), textsLeftOut: j.textsLeftOut === true ? true : undefined,
+    doubleRecords: dr ? pick({ records5xx: num(dr.records5xx), traces: num(dr.traces), ratio: num(dr.ratio), doubled: dr.doubled === true, accessFilter: dr.accessFilter === true ? true : undefined }) : undefined,
+    endpoints: j.endpoints.filter((/** @type {any} */ e) => e && typeof e === 'object').map((/** @type {any} */ e) => {
+      const msgs = Array.isArray(e.messages) ? e.messages.filter((/** @type {any} */ m) => m && typeof m === 'object') : [];
+      const tl = e.timeline && typeof e.timeline === 'object' && Array.isArray(e.timeline.points) ? e.timeline : null;
+      return pick({
+        method: typeof e.method === 'string' ? e.method : undefined, path: typeof e.path === 'string' ? e.path : undefined, op: typeof e.op === 'string' ? e.op : undefined,
+        errors5xx: num(e.errors5xx), records5xx: num(e.records5xx), traces: num(e.traces),
+        ...(o.includeTexts ? { messages: msgs.map((/** @type {any} */ m) => pick({ text: str(m.text, 300), count: num(m.count), firstSeen: str(m.firstSeen, 40), trace: str(m.trace, 80) })) } : { messageCount: msgs.length || num(e.messageCount) || 0 }),
+        timeline: tl ? { stepMinutes: num(tl.stepMinutes) ?? 1, points: tl.points.filter((/** @type {any} */ p) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'number').slice(0, 5000).map((/** @type {any} */ p) => [stripUnsafe(p[0], 40), p[1]]) } : undefined,
+      });
+    }),
+  });
+}
+
 /** Totals for agent output: without a spec the spec-only counts (undocumented, deprecated) say nothing and are left out. @param {any} r */
 export function agentTotals(r) {
   const t = { ...(r?.totals || {}) };
@@ -124,7 +152,7 @@ export function dataOnlyReport(r, extra = {}, opt = {}) {
     spikes: extra.spikes || [],
     ...(extra.e2e ? { e2e: extra.e2e } : {}),
     ...(extra.changes ? { changes: extra.changes } : {}),
-    ...(extra.errors ? { errors: extra.errors } : {}),
+    ...(extra.errors ? { errors: errorsAllowList(extra.errors, { includeTexts: opt.includeErrorTexts }) } : {}),
     ...(extra.folded?.length ? { folded: extra.folded } : {}),
     ...(extra.toolVersion ? { tool: { name: 'api-dead-ends', version: extra.toolVersion } } : {}),
   };

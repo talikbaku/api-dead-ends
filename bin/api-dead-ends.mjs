@@ -14,7 +14,7 @@ import { detectProject } from '../src/setup/detect.mjs';
 import { parseRoutesDetailed, routesToOpenApi } from '../src/routes.mjs';
 import { foldWords, WORD_MODES, maskWords, specVocabulary } from '../src/words.mjs';
 import { e2eCoverage, E2E_IGNORE } from '../src/e2e.mjs';
-import { dataOnlyReport } from '../src/envelope.mjs';
+import { dataOnlyReport, errorsAllowList } from '../src/envelope.mjs';
 import { toMarkdown, toJson, toTerminal } from '../src/report.mjs';
 import { toHtml } from '../src/html.mjs';
 import { writeSafe } from '../src/safewrite.mjs';
@@ -709,7 +709,7 @@ try {
     const analyze = async (wordMode) => {
       // Words in undocumented paths (customer slugs, names) are folded before any analysis; usage.csv itself stays raw.
       // Without a spec no word is known: fold only positions with many different words (slugs, names), not route names.
-      const fOpt = { mode: wordMode, ...(trafficOnly ? { minSiblings: TRAFFIC_MIN_SIBLINGS } : {}) };
+      const fOpt = { mode: wordMode, keepPreflight: !!v['keep-preflight'], ...(trafficOnly ? { minSiblings: TRAFFIC_MIN_SIBLINGS } : {}) };
       const fd = foldWords(parseUsage(usageText, { keep, daily: true }), spec || EMPTY_SPEC, fOpt);
       const dailyRows = fd.rows;
       let hourlyRows = foldWords(parseUsage(usageText, { keep, hourly: true }), spec || EMPTY_SPEC, fOpt).rows;
@@ -731,7 +731,8 @@ try {
       }
       if (!rspec) throw new Error('no spec');
       const hasDays = dailyRows.some((x) => x.day);
-      const rows = hasDays ? [...dailyRows.reduce((acc, x) => addRow(acc, { ...x, day: undefined }, { template: false }), new Map()).values()] : dailyRows;
+      // one row per method+path (after folding, with or without a day column): the summary counts these pairs
+      const rows = [...dailyRows.reduce((acc, x) => addRow(acc, { ...x, day: undefined }, { template: false }), new Map()).values()];
       if (!rows.reduce((acc, x) => acc + x.calls, 0)) fail(`No traffic in ${v.usage}: 0 requests. Every endpoint would look "not seen", which says nothing. Check the query, the service name and the window.`);
       const cOpt = { rare: nums.rare, keepPreflight: v['keep-preflight'], errorMin: nums.errorMin, errorCount: nums.errorCount, errorShare: share === undefined ? undefined : share / 100,
         words: wordMode, twins: v.twins === undefined ? (trafficOnly ? false : undefined) : v.twins === 'on' };
@@ -749,7 +750,9 @@ try {
         { ignore: v['e2e-ignore'] ? String(v['e2e-ignore']).split(',').map((x) => Number(x.trim())).filter(Boolean) : E2E_IGNORE }) : null;
       const excludedToday = win?.excludedDay || null;
       const extra = { spikes: win?.spikes || [], toolVersion: VERSION, changes, tz: v.tz, e2e, excludedToday, folded: fd.folded, words: wordMode, surface: /** @type {'cli'} */ ('cli'),
-        errors: errorsText != null ? errorsFile(JSON.parse(errorsText), wordMode, rspec) : null, probe, duplicates };
+        // --data-only without --include-error-texts: no error texts in ANY output of the run (counts and timelines only)
+        errors: errorsText == null ? null : v['data-only'] && !v['include-error-texts'] ? { ...errorsAllowList(errorsFile(JSON.parse(errorsText), wordMode, rspec), { includeTexts: false }), textsLeftOut: true }
+          : errorsFile(JSON.parse(errorsText), wordMode, rspec), probe, duplicates };
       return { r, extra, win, spec: rspec };
     };
     if (v.tz) { try { new Intl.DateTimeFormat('en-US', { timeZone: String(v.tz) }); } catch { console.error(`Note: unknown time zone --tz ${v.tz}; hours are shown in UTC only.`); } }
@@ -774,8 +777,11 @@ try {
       const om = /** @type {any} */ (r.api).omittedEndpoints || 0;
       const omText = om ? `, ${plural(om, 'endpoint')} (${plural(Number(/** @type {any} */ (r.api).omittedRequests) || 0, 'request')}) left out` : '';
       if (trafficOnly) console.error(`${plural(t.operations, 'endpoint')} (traffic only, no spec)${omText}: server errors ${num1(t.serverErrors)} (+${num1(t.serverErrorsBelowThreshold)} below threshold), rare ${num1(t.rare)}, used ${num1(t.used)} → ${join(v.out, 'report.md')} · report.html`);
-      else console.error(`${t.operations} operations: server errors ${t.serverErrors} (+${t.serverErrorsBelowThreshold} below threshold), undocumented ${t.shadow}${t.ambiguous ? ` (${t.ambiguous} a word on a parameter)` : ''}, not called ${t.not_seen}, rare ${t.rare}, deprecated in use ${t.deprecated_in_use}, used ${t.used} → ${join(v.out, 'report.md')} · report.html`);
-    } else process.stdout.write(md);
+      else console.error(`${plural(t.operations, 'operation')}: server errors ${num1(t.serverErrors)} (+${num1(t.serverErrorsBelowThreshold)} below threshold), undocumented ${num1(t.shadow)}${t.ambiguous ? ` (${num1(t.ambiguous)} a word on a parameter)` : ''}, not called ${num1(t.not_seen ?? 0)}, rare ${num1(t.rare)}, deprecated in use ${num1(t.deprecated_in_use)}, used ${num1(t.used)} → ${join(v.out, 'report.md')} · report.html`);
+    } else {
+      if (v['data-only']) console.error('Note: --data-only without --json prints report.md (words hidden), not the agent envelope; add --json for that.');
+      process.stdout.write(md);
+    }
     if (v['write-baseline']) await emit(v['write-baseline'], JSON.stringify(makeBaseline(r), null, 2) + '\n');
     if (v.baseline) {
       const cmp = compareBaseline(r, JSON.parse(await readFile(v.baseline, 'utf8')), { failOn });

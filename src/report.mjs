@@ -123,7 +123,7 @@ export function toMarkdown(r, opt = {}) {
     if (ch.errorsUp.length) sec('5xx up today', ['Method', 'Path', '5xx today', 'Before (avg)', 'First hour with a jump', 'Shape', 'Calls change'],
       ch.errorsUp.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.e5), f1(x.e5Before), x.firstErrorHour == null ? '—' : hourLabel(ch.today, x.firstErrorHour, opt.tz),
         [x.burst ? `burst in one hour, not a trend (${hourLabel(ch.today, x.burstHour, opt.tz)})` : '', txt(minutes(x))].filter(Boolean).join('; '), ratio(x.calls, x.callsBefore)]),
-      'Hours are the finest step of an hourly table: a burst of a few seconds shows as a jump in its hour. "Burst" = at least 80% of today\'s 5xx in one hour and the next hour quiet again. Minutes come from the error texts (`--errors`), when given.');
+      `Hours are the finest step of an hourly table: a burst of a few seconds shows as a jump in its hour. "Burst" = at least 80% of today's 5xx in one hour and the next hour quiet again. ${surface === 'mcp' ? 'Minutes need error texts, which only the CLI reads (`report --errors`).' : 'Minutes come from the error texts (`--errors`), when given.'}`);
     if (ch.clientErrorsUp.length) sec('4xx up today', ['Method', 'Path', '4xx today', 'Before (avg)'],
       ch.clientErrorsUp.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), f1(x.e4), f1(x.e4Before)]));
     if (ch.callsUp.length || ch.callsDown.length) sec('Traffic changes (same hours)', ['Method', 'Path', 'Calls today', 'Before (avg)', 'Change'],
@@ -137,7 +137,9 @@ export function toMarkdown(r, opt = {}) {
     if (dr && dr.doubled) L.push(`> **Two records per failed request?** In the last hour before the export, ${n(Number(dr.records5xx) || 0)} 5xx records carried ${n(Number(dr.traces) || 0)} distinct trace ids (${Number(dr.ratio) || 0} per request)${dr.accessFilter ? ', even with --access-filter' : ''}. 5xx counts in the usage table may be about doubled: fetch again with \`--access-filter\` so each request is counted once.`, '');
     for (const e of opt.errors.endpoints) {
       const pk = peakText(peakWindow(e.timeline));
-      L.push(`### ${txt(e.method)} ${code(e.op || e.path)}${e.op && e.op !== e.path ? ` (logged as ${code(e.path)})` : ''} — ${n(Number(e.errors5xx) || 0)} × 5xx`, '', ...(pk ? [`${txt(pk)}.`, ''] : []), '| Error (digits and IDs masked) | Records | First seen | Example trace |', '|---|---:|---|---|');
+      L.push(`### ${txt(e.method)} ${code(e.op || e.path)}${e.op && e.op !== e.path ? ` (logged as ${code(e.path)})` : ''} — ${n(Number(e.errors5xx) || 0)} × 5xx`, '', ...(pk ? [`${txt(pk)}.`, ''] : []));
+      if (opt.errors.textsLeftOut) { L.push(`_${pl(Number(e.messageCount) || 0, 'error text')} left out (\`--data-only\` without \`--include-error-texts\`)._`, ''); continue; }
+      L.push('| Error (digits and IDs masked) | Records | First seen | Example trace |', '|---|---:|---|---|');
       for (const m of e.messages || []) L.push(`| ${txt(m.text)} | ${n(Number(m.count) || 0)} | ${txt(String(m.firstSeen || '').slice(0, 19).replace('T', ' '))} | ${code(m.trace || '')} |`);
       L.push('');
     }
@@ -258,7 +260,7 @@ export function toTerminal(r, opt = {}) {
   const slowBelow = r.errorsBelow.filter((e) => /** @type {any} */ (e).took5xx?.timeout);
   sec(c.y, `⏱ Below the threshold, 5xx that look like a timeout: ${slowBelow.length}`,
     slowBelow.map((e) => row(e.method, e.path, `${n(e.errors5xx)} × 5xx  ${((e.errors5xx / e.calls) * 100).toFixed(2)}%  took ${/** @type {any} */ (e).took5xx.top}`)), slowBelow.length);
-  if (/** @type {any} */ (r.api).trafficOnly) { L.push(`${c.d}Traffic only, no spec: undocumented and not-called endpoints need --spec.${c.x}`); return L.join('\n'); }
+  if (/** @type {any} */ (r.api).trafficOnly) return L.join('\n'); // the note before and the summary after say "no spec"
   sec(c.y, `! Undocumented (called, not in spec): ${t.shadow}`, r.shadow.map((s) => row(s.method, s.path, `${n(s.calls)} calls`)), t.shadow);
   const ns = r.endpoints.filter((e) => e.class === 'not_seen');
   sec(c.c, `○ Not called in ${r.window.days ?? '?'} days: ${t.not_seen}  ${c.d}(a hint, not a verdict)${c.x}`,

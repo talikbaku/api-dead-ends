@@ -334,3 +334,84 @@ test('report.html: tab count after a text space, empty window selector hidden, -
   for (const s of ["S[k], c ? [' ', el('span', { class: c[1] ? 'cnt ' + c[1] : 'cnt', 'aria-hidden': 'true' }, c[0])]", 'seg.hidden = keys.length < 2', '[hidden]{display:none!important}',
     "el('code', { class: 'nw' }, '--errors')", "!seen.has(m + ' ' + p) && seen.add(m + ' ' + p)", '<div class="sub" id="wn"></div>']) assert.ok(html.includes(s), s);
 });
+
+// ---------- round 4 ----------
+
+test('baseline both ways: written under --data-only ({word}), then a fold run and a --words show run → no NEW SHADOW', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r4-'));
+  writeFileSync(join(dir, 'u.csv'), LEAK_CSV);
+  writeFileSync(join(dir, 's.json'), LEAK_SPEC);
+  assert.equal(cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--data-only', '--json', '--write-baseline', 'hidden.json').status, 0);
+  assert.match(readFileSync(join(dir, 'hidden.json'), 'utf8'), /\{word\}/);
+  for (const w of [[], ['--words', 'show'], ['--words', 'fold']]) {
+    const r = cli(dir, 'report', '--usage', 'u.csv', '--spec', 's.json', '--baseline', 'hidden.json', ...w);
+    assert.equal(r.status, 0, `${w.join(' ')} ${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /NEW SHADOW/, w.join(' ') || 'fold');
+  }
+});
+
+test('hide: a scanner-looking path that answered 2xx and --keep-preflight OPTIONS/HEAD lose their words like any endpoint', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r4-'));
+  const csv = 'method,path,calls,status,day\n' + ['2026-03-01', '2026-03-02'].flatMap((d) => [
+    `GET,/wp-content/north-bakery/logo.png,40,200:40,${d}`, `OPTIONS,/api/customers/blue-kiosk/orders,30,204:30,${d}`, `HEAD,/api/customers/tiny-garden/orders,20,200:20,${d}`,
+    `GET,/api/orders,100,200:100,${d}`]).join('\n') + '\n';
+  writeFileSync(join(dir, 'u.csv'), csv);
+  writeFileSync(join(dir, 's.json'), LEAK_SPEC);
+  for (const spec of [[], ['--spec', 's.json']]) {
+    for (const extra of [['--out', 'rep'], ['--json']]) {
+      const base = spec.length ? ['--write-baseline', 'b.json'] : [];
+      const r = cli(dir, 'report', '--usage', 'u.csv', '--include-today', '--data-only', '--keep-preflight', ...base, ...extra, ...spec);
+      assert.equal(r.status, 0, r.stderr);
+      const outs = [r.stdout, r.stderr, ...(spec.length ? [readFileSync(join(dir, 'b.json'), 'utf8')] : []), ...(extra[0] === '--out' ? ['report.md', 'report.json', 'report.html', 'report.agent.json'].map((f) => readFileSync(join(dir, 'rep', f), 'utf8')) : [])];
+      for (const w of ['north-bakery', 'blue-kiosk', 'tiny-garden']) assert.ok(!outs.some((o) => o.includes(w)), `${spec.join(' ') || 'no spec'} ${extra[0]}: ${w}`);
+    }
+  }
+});
+
+test('--data-only without --include-error-texts: no error text in report.md, report.json or report.html either', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r4-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:50|500:50\n');
+  writeFileSync(join(dir, 'e.json'), JSON.stringify({ note: 'n', endpoints: [{ method: 'GET', path: '/api/orders', errors5xx: 50, messages: [{ text: 'secret-ish free text', count: 50, trace: 'tr-1' }] }] }));
+  const r = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--data-only', '--errors', 'e.json', '--out', 'rep');
+  assert.equal(r.status, 0, r.stderr);
+  for (const f of ['report.md', 'report.json', 'report.html', 'report.agent.json']) {
+    const t = readFileSync(join(dir, 'rep', f), 'utf8');
+    assert.ok(!t.includes('secret-ish') && !t.includes('tr-1'), f);
+  }
+  assert.match(readFileSync(join(dir, 'rep', 'report.md'), 'utf8'), /1 error text left out \(`--data-only` without `--include-error-texts`\)/);
+  const k = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--data-only', '--include-error-texts', '--errors', 'e.json', '--out', 'rep2');
+  assert.ok(readFileSync(join(dir, 'rep2', 'report.md'), 'utf8').includes('secret-ish'), k.stderr);
+});
+
+test('errors.json: only known fields reach the agent JSON and the report.html data (a hand-written `texts` key does not)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r4-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:50|500:50\n');
+  writeFileSync(join(dir, 'e.json'), JSON.stringify({ note: 'n', extra: 'top-level free text', endpoints: [{ method: 'GET', path: '/api/orders', errors5xx: 50, texts: ['free text one'], detail: { x: 'free text two' },
+    messages: [{ text: 'ok', count: 50, sample: 'free text three' }], timeline: { stepMinutes: 1, points: [['2026-03-01T10:00', 50]], raw: 'free text four' } }] }));
+  for (const inc of [[], ['--include-error-texts']]) {
+    const r = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--json', '--data-only', '--errors', 'e.json', ...inc);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /free text (one|two|three|four)|top-level/, inc.join(' ') || 'default');
+  }
+  const h = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--errors', 'e.json', '--out', 'rep');
+  assert.equal(h.status, 0, h.stderr);
+  const html = readFileSync(join(dir, 'rep', 'report.html'), 'utf8');
+  assert.doesNotMatch(html, /free text (one|two|three|four)|top-level/);
+  assert.ok(html.includes('"text":"ok"'));
+});
+
+test('round 4 nits: /phpmyadmin_old is a scanner path, terminal says "no spec" once, html footer and MCP hour note, stdout markdown note', async () => {
+  const rows = parseUsage('method,path,calls,status\nGET,/phpmyadmin_old/index.php,3,404:3\nGET,/pma/x,2,404:2\nGET,/pmaster,5,200:5\n');
+  const r = classify(rows, specFromTraffic(rows), { days: 1 });
+  assert.deepEqual(r.noise.map((x) => x.path).sort(), ['/phpmyadmin_old/index.php', '/pma/x']);
+  const dir = mkdtempSync(join(tmpdir(), 'ade-r4-'));
+  writeFileSync(join(dir, 'u.csv'), 'method,path,calls,status\nGET,/api/orders,100,200:50|500:50\n');
+  const a = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--out', 'rep');
+  assert.equal((a.stderr.match(/need a spec|need --spec/g) || []).length, 1, a.stderr);
+  const b = cli(dir, 'report', '--usage', 'u.csv', '--days', '1', '--data-only', '--out', '-');
+  assert.match(b.stderr, /--data-only without --json prints report\.md \(words hidden\), not the agent envelope/);
+  const html = toHtml(r, {});
+  assert.ok(html.includes("S.generated + (D.tool ? ' ' + D.tool : '') + '.';"));
+  assert.ok(html.includes("(D.api.surface === 'mcp' ? S.hourNoteMcp : S.hourNote)") && html.includes('only the CLI reads'));
+  assert.match(toMarkdown(r, { surface: 'mcp', changes: { today: '2026-03-01', upToHour: 1, totals: { calls: 1, callsBefore: 1, e5: 1, e5Before: 0 }, note: '', errorsUp: [{ method: 'GET', path: '/x', e5: 1, e5Before: 0, calls: 1, callsBefore: 1 }], clientErrorsUp: [], callsUp: [], callsDown: [], appeared: [], vanished: [] } }), /Minutes need error texts, which only the CLI reads/);
+});
