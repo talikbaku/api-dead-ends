@@ -69,3 +69,11 @@ test('report.md and report.json: per-day numbers for endpoints with 5xx', () => 
   assert.equal(toMarkdown(plain).includes('Per day'), false);
   assert.equal('perDay' in JSON.parse(toJson(plain)), false);
 });
+
+test('report.html: the answer first, details on request, motion off with reduced motion', () => {
+  const html = toHtml(classify([], { title: 't', version: '1', ops: [] }), {});
+  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\*,\*::before\{animation:none!important/);
+  for (const s of ['return [...changesLead(c)', 'more(S.hourTable, perHour)', "addEventListener('beforeprint'", "addEventListener('toggle', scrollable, true)", "role: 'img', 'aria-label': name", 'rowsOf(first.slice(0, 3))', 'first.length > 3 ?']) assert.ok(html.includes(s), s);
+  assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|document\.write/);
+});
