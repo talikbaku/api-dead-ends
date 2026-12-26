@@ -14,25 +14,29 @@
       "label": "What broke",
       "value": "2.5 → 65",
       "note": "5xx errors a day",
-      "color": "red"
+      "color": "red",
+      "asked": "What broke"
     },
     {
       "label": "Since when",
       "value": "14:31",
       "note": "UTC, 3-minute burst",
-      "color": "text"
+      "color": "text",
+      "asked": "since when"
     },
     {
       "label": "Is it a timeout?",
       "value": "30–60 s",
       "note": "60 of 65 failures",
-      "color": "yellow"
+      "color": "yellow",
+      "asked": "is it a timeout"
     },
     {
       "label": "Nobody calls",
       "value": "3",
       "note": "endpoints in 30 days*",
-      "color": "cyan"
+      "color": "cyan",
+      "asked": "nobody call"
     }
   ],
   "chart": {
