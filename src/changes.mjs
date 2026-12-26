@@ -6,6 +6,7 @@
 
 import { matchOp } from './spec.mjs';
 import { sumStatus, noiseKeys } from './classify.mjs';
+import { addDur, summarizeDur } from './duration.mjs';
 
 /**
  * @param {import('./usage.mjs').UsageRow[]} rows  rows with `hour` ('YYYY-MM-DDTHH', UTC)
@@ -43,7 +44,7 @@ export function computeChanges(rows, spec, opt = {}) {
   /** @typedef {{ calls: number[], e5: number[], e4: number[] }} Hours */
   /** @returns {Hours} */
   const hours = () => ({ calls: Array(H).fill(0), e5: Array(H).fill(0), e4: Array(H).fill(0) });
-  /** @type {Map<string, { method: string, path: string, inSpec: boolean, today: Hours, before: Hours }>} */
+  /** @type {Map<string, { method: string, path: string, inSpec: boolean, today: Hours, before: Hours, dur5: Map<string, number> | null }>} */
   const by = new Map();
   const tot = { today: hours(), before: hours() };
   for (const r of rows) {
@@ -58,9 +59,10 @@ export function computeChanges(rows, spec, opt = {}) {
     let e = by.get(k);
     if (!e) {
       const [method, ...p] = k.split(' ');
-      e = { method, path: p.join(' '), inSpec: !!matchOp(spec.ops, r.method, r.path), today: hours(), before: hours() };
+      e = { method, path: p.join(' '), inSpec: !!matchOp(spec.ops, r.method, r.path), today: hours(), before: hours(), dur5: null };
       by.set(k, e);
     }
+    if (side === 'today' && r.dur5xx) e.dur5 = addDur(e.dur5, r.dur5xx);
     for (const t of [e[side], tot[side]]) { t.calls[h] += r.calls; t.e5[h] += e5; t.e4[h] += e4; }
   }
   /** per-hour average over the previous days that have that hour @param {number[]} a */
@@ -75,6 +77,7 @@ export function computeChanges(rows, spec, opt = {}) {
       firstErrorHour: firstBadHour(e.today.e5, b5),
       ...burstOf(e.today.e5, upTo),
       hourly5xx: e.today.e5,
+      ...(e.dur5 ? { took5xx: summarizeDur(e.dur5) } : {}), // today only
       peakRps: e.today.calls.reduce((a, x) => Math.max(a, x), 0) / 3600,
     };
   });

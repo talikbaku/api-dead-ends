@@ -1,0 +1,89 @@
+// Runs the script of report.html against a very small DOM and reads the text a person sees at the top of "What changed today".
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { toHtml } from '../src/html.mjs';
+import { classify } from '../src/classify.mjs';
+import { computeChanges } from '../src/changes.mjs';
+import { loadSpec } from '../src/spec.mjs';
+
+const SPEC = loadSpec({ paths: { '/api/pay': { post: {} }, '/api/ok': { get: {} } } });
+const DAYS = ['2026-03-08', '2026-03-09', '2026-03-10'];
+
+/** Open the page: returns the text of #main and a finder by class. */
+function open(html) {
+  class Node { constructor(t) { this.data = t; } get textContent() { return this.data; } }
+  class El extends Node {
+    constructor(tag) { super(''); this.tagName = tag.toUpperCase(); this.kids = []; this.attrs = {}; this.className = ''; }
+    append(...k) { this.kids.push(...k.map((x) => (x instanceof Node ? x : new Node(String(x))))); }
+    prepend(k) { this.kids.unshift(k); }
+    replaceChildren(...k) { this.kids = []; this.append(...k); }
+    get children() { return this.kids.filter((k) => k instanceof El); }
+    get textContent() { return this.kids.map((k) => k.textContent).join(''); } set textContent(t) { this.kids = [new Node(String(t))]; }
+    get classList() { return { contains: (c) => this.className.split(' ').includes(c), add: (c) => { this.className += ' ' + c; } }; }
+    setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; } removeAttribute(k) { delete this.attrs[k]; }
+    addEventListener() {} querySelector() { return null; } focus() {}
+    all(c) { return this.children.flatMap((k) => [...(k.classList.contains(c) ? [k] : []), ...k.all(c)]); }
+  }
+  const ids = {}; const byId = (id) => (ids[id] ||= new El('div'));
+  byId('data').textContent = html.match(/<script id="data"[^>]*>([\s\S]*?)<\/script>/)[1];
+  const document = { getElementById: byId, createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), querySelectorAll: () => [], addEventListener() {} };
+  vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], { document, window: { addEventListener() {} }, Node, Intl, setTimeout, clearTimeout });
+  const main = byId('main');
+  return { main, lead: main.all('lead')[0], tiles: main.all('tile').map((t) => t.children.map((k) => k.textContent).join(' | ')) };
+}
+/** Hourly rows: e5(isToday, hour) 5xx of POST /api/pay, dur(isToday, n) their duration buckets. */
+function page({ days = DAYS, upTo = 23, e5, dur = () => null, tz, all }) {
+  const rows = days.flatMap((d, i) => Array.from({ length: (i === days.length - 1 ? upTo : 23) + 1 }, (_, h) => {
+    const today = i === days.length - 1, n = e5(today, h), hour = `${d}T${String(h).padStart(2, '0')}`;
+    return { method: 'POST', path: '/api/pay', calls: 100 + n, status: new Map([['200', 100], ...(n ? [['500', n]] : [])]), day: d, hour, first_seen: `${hour}:00:00.000Z`, last_seen: `${hour}:00:00.000Z`, dur5xx: n ? dur(today, n) : null };
+  }));
+  const changes = computeChanges(rows, SPEC, { now: Date.parse('2026-03-20') });
+  return open(toHtml(classify(all ? all(rows) : rows, SPEC, { days: 3 }), { changes, tz }));
+}
+
+test('page: "5xx took" is today\'s, also when today is left out of the report window', () => {
+  const p = page({ e5: (t, h) => (t ? (h === 14 ? 300 : 0) : 1), dur: (t, n) => new Map([[t ? '60' : '0.5', n]]), all: (rows) => rows.filter((r) => r.day !== DAYS[2]) });
+  assert.equal(p.lead.children[0].textContent, 'POST /api/pay had a burst of 5xx today');
+  assert.ok(p.tiles.includes('5xx took today | 30–60 s | looks like a timeout'), p.tiles.join('\n'));
+});
+
+test('page: few measured durations are said next to the range', () => {
+  const p = page({ e5: (t, h) => (t && h >= 9 ? 40 : 0), dur: () => new Map([['0.5', 3]]) });
+  assert.ok(p.tiles.includes('5xx took today | 0.1–0.5 s | most of them (45 of 600 measured)'), p.tiles.join('\n'));
+  assert.ok(p.tiles.some((x) => x.startsWith('First hour with a jump | 09:00 | UTC')), p.tiles.join('\n'));
+});
+
+test('page: without earlier days it says that nothing was compared, never that all is well', () => {
+  // the overview opens first (nothing in errorsUp), so the page is told to start on this tab
+  const html = toHtml(classify([], SPEC, {}), { changes: { ...computeChanges([{ method: 'POST', path: '/api/pay', calls: 500, status: new Map([['500', 400], ['200', 100]]), day: DAYS[2], hour: `${DAYS[2]}T09`, first_seen: '', last_seen: '' }], SPEC, { now: Date.parse('2026-03-20') }) } });
+  const q = open(html.replace("? 'changes' : 'overview', win", "? 'changes' : 'changes', win"));
+  assert.equal(q.lead.children[0].textContent, 'Nothing to compare today with yet');
+  assert.match(q.lead.textContent, /fetch with --days 3 or more/);
+  assert.ok(q.tiles.includes('5xx today | 400 | 80.0% of requests'), q.tiles.join('\n'));
+  assert.doesNotMatch(q.main.textContent, /No endpoint returns clearly more/);
+});
+
+test('page: a burst is named by its own hour, an earlier jump is said apart', () => {
+  const p = page({ e5: (t, h) => (t && h === 2 ? 12 : t && h === 14 ? 200 : 0) });
+  assert.ok(p.tiles.includes('Burst hour | 14:00 | UTC, burst in one hour, not a trend; first jump at 02:00 UTC'), p.tiles.join('\n'));
+  assert.match(p.lead.textContent, /just before 14:00 UTC\./);
+});
+
+test('page: --tz UTC keeps the hour text whole; no jump still gives a next step', () => {
+  const p = page({ e5: (t, h) => (t && h === 14 ? 200 : 0), tz: 'UTC' });
+  assert.ok(p.tiles.includes('Burst hour | 14:00 | UTC (14:00 UTC), burst in one hour, not a trend'), p.tiles.join('\n'));
+  assert.match(page({ e5: (t) => (t ? 4 : 0) }).lead.textContent, /Next: see its status codes in the tab "Server errors"/);
+});
+
+test('page: hours without data have no bar and the chart says so', () => {
+  const p = page({ upTo: 9, e5: (t, h) => (t && h >= 7 ? 100 : 0) }), bars = p.main.all('bars')[0];
+  assert.equal(bars.children.flatMap((s) => s.children).filter((k) => k.tagName === 'I').length, 10);
+  assert.match(bars.attrs['aria-label'], /data until 09:59 UTC/);
+  assert.match(p.main.all('chart')[0].textContent, /data until 09:59 UTC/);
+});
+
+test('page: long paths wrap in headings', () => {
+  const css = toHtml(classify([], SPEC, {}), {}).match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert.match(css, /\.card h2\{overflow-wrap:anywhere/); assert.match(css, /\.lead h2\{[^}]*overflow-wrap:anywhere/);
+});
