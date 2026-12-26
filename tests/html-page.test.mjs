@@ -34,13 +34,14 @@ function open(html) {
   return { main, lead: main.all('lead')[0], tiles: main.all('tile').map((t) => t.children.map((k) => k.textContent).join(' | ')) };
 }
 /** Hourly rows: e5(isToday, hour) 5xx of POST /api/pay, dur(isToday, n) their duration buckets. */
-function page({ days = DAYS, upTo = 23, e5, dur = () => null, tz, all }) {
+function page({ days = DAYS, upTo = 23, e5, dur = () => null, tz, all, errors, tab }) {
   const rows = days.flatMap((d, i) => Array.from({ length: (i === days.length - 1 ? upTo : 23) + 1 }, (_, h) => {
     const today = i === days.length - 1, n = e5(today, h), hour = `${d}T${String(h).padStart(2, '0')}`;
     return { method: 'POST', path: '/api/pay', calls: 100 + n, status: new Map([['200', 100], ...(n ? [['500', n]] : [])]), day: d, hour, first_seen: `${hour}:00:00.000Z`, last_seen: `${hour}:00:00.000Z`, dur5xx: n ? dur(today, n) : null };
   }));
   const changes = computeChanges(rows, SPEC, { now: Date.parse('2026-03-20') });
-  return open(toHtml(classify(all ? all(rows) : rows, SPEC, { days: 3 }), { changes, tz }));
+  const html = toHtml(classify(all ? all(rows) : rows, SPEC, { days: 3 }), { changes, tz, errors });
+  return open(tab ? html.replace("? 'changes' : 'overview', win", `? '${tab}' : '${tab}', win`) : html);
 }
 
 test('page: "5xx took" is today\'s, also when today is left out of the report window', () => {
@@ -68,7 +69,7 @@ test('page: without earlier days it says that nothing was compared, never that a
 test('page: a burst is named by its own hour, an earlier jump is said apart', () => {
   const p = page({ e5: (t, h) => (t && h === 2 ? 12 : t && h === 14 ? 200 : 0) });
   assert.ok(p.tiles.includes('Burst hour | 14:00 | UTC, burst in one hour, not a trend; first jump at 02:00 UTC'), p.tiles.join('\n'));
-  assert.match(p.lead.textContent, /just before 14:00 UTC\./);
+  assert.match(p.lead.textContent, /shortly before 14:00 UTC or within that hour\./);
 });
 
 test('page: --tz UTC keeps the hour text whole; no jump still gives a next step', () => {
@@ -137,4 +138,20 @@ test('changes: an hour without rows inside the export is a real 0: a night incid
   const c = computeChanges(rows, SPEC, NOW);
   assert.deepEqual([c.comparedHours, c.errorsUp[0].e5, c.errorsUp[0].e5Before, c.errorsUp[0].burstHour], [24, 500, 0, 3]);
   assert.equal('e5NotCompared' in c.totals, false);
+});
+
+test('page: with the minutes known the next step names the minute, error texts first', () => {
+  const errors = { note: '', endpoints: [{ method: 'POST', path: '/api/pay', errors5xx: 65, messages: [{ text: 'no answer from the provider', count: 60, firstSeen: '', trace: '' }], timeline: { stepMinutes: 1, points: [[`${DAYS[2]}T14:06`, 2], [`${DAYS[2]}T14:31`, 40], [`${DAYS[2]}T14:32`, 23]] } }] };
+  const e5 = (t, h) => (t && h === 14 ? 65 : 0);
+  assert.match(page({ e5, errors }).lead.textContent, /Next: read its error texts in the tab "Error texts", then check what was released or changed just before 14:31 UTC\./);
+  assert.match(page({ e5, errors, tz: 'America/New_York' }).lead.textContent, /just before 14:31 UTC \(10:31 (EDT|GMT-4)\)\./);
+  // minutes of another hour do not name the burst
+  const other = { ...errors, endpoints: [{ ...errors.endpoints[0], timeline: { stepMinutes: 1, points: [[`${DAYS[2]}T09:15`, 65]] } }] };
+  assert.match(page({ e5, errors: other }).lead.textContent, /shortly before 14:00 UTC or within that hour/);
+});
+
+test('page: the overview starts with what fails today', () => {
+  const p = page({ e5: (t, h) => (t && h === 14 ? 300 : 0), tab: 'overview' });
+  assert.equal(p.lead.children[0].textContent, 'Start with POST /api/pay');
+  assert.match(p.main.all('first')[0].textContent, /300 × 5xx today \(before 0\)/);
 });

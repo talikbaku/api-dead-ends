@@ -10,7 +10,7 @@ Back to [README](../README.md). Every source works the same way: `query <source>
 | Datadog Logs / Spans | `query datadog` | ~15 days | docs only |
 | Prometheus, Thanos, Mimir, VictoriaMetrics | `query prometheus --preset …` | 15 days to months | docs only |
 | Grafana Loki | `query loki` | log retention | docs only |
-| VictoriaLogs (LogsQL) | `query victorialogs`, `fetch victorialogs` (fields detected; `--hourly`, `--errors`) | log retention | docs + test server |
+| VictoriaLogs (LogsQL) | `query victorialogs`, `fetch victorialogs` (fields detected; `--hourly`, `--errors`) | log retention | ✅ real data (Kong JSON access logs) |
 | Azure Application Insights / API Management | `query appinsights`, `query azure-apim` | 90 days by default | docs only |
 | AWS CloudWatch Logs Insights / Athena (ALB logs) | `query cloudwatch`, `query athena` | as configured | docs only |
 | GCP BigQuery (load balancer logs) | `query bigquery` | as configured | docs only |

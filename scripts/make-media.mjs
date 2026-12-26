@@ -28,19 +28,18 @@ function terminal(o) {
   const T = o.cycle || 16;
   const typeEnd = Math.min(2.4, 0.5 + o.command.length * 0.03);
   const pct = (sec) => ((sec / T) * 100).toFixed(2);
-  const fadeAt = T - 1.4;
   for (const [name, c] of Object.entries(THEMES)) {
     let css = `text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:${FS}px;white-space:pre}`;
-    css += `.cur{animation:cur ${T}s steps(1) infinite}@keyframes cur{0%,${pct(typeEnd)}%{opacity:1}${pct(typeEnd + 0.01)}%,100%{opacity:0}}`;
+    css += `.cur{animation:cur ${T}s steps(1) both}@keyframes cur{0%,${pct(typeEnd)}%{opacity:1}${pct(typeEnd + 0.01)}%,100%{opacity:0}}`;
     // typing: a cover over the command slides right in steps
-    css += `.cover{animation:type ${T}s steps(${o.command.length}) infinite}@keyframes type{0%,${pct(0.4)}%{transform:translateX(0)}${pct(typeEnd)}%,100%{transform:translateX(${(o.command.length + 1) * CH}px)}}`;
+    css += `.cover{animation:type ${T}s steps(${o.command.length}) both}@keyframes type{0%,${pct(0.4)}%{transform:translateX(0)}${pct(typeEnd)}%,100%{transform:translateX(${(o.command.length + 1) * CH}px)}}`;
     let body = '';
     o.lines.forEach((l, i) => {
       const at = typeEnd + 0.5 + i * (l.text ? 0.22 : 0.08);
-      css += `.l${i}{opacity:0;animation:l${i} ${T}s infinite}@keyframes l${i}{0%,${pct(at)}%{opacity:0}${pct(at + 0.12)}%,${pct(fadeAt)}%{opacity:1}${pct(fadeAt + 0.8)}%,100%{opacity:0}}`;
+      css += `.l${i}{animation:l${i} ${T}s both}@keyframes l${i}{0%,${pct(at)}%{opacity:0}${pct(at + 0.12)}%,100%{opacity:1}}`;
       body += `<text class="l${i}" x="${PAD}" y="${TOP + PAD + (i + 2) * LH - 5}" fill="${c[l.color || 'text']}"${l.bold ? ' font-weight="700"' : ''}>${esc(l.text)}</text>`;
     });
-    css += `.cmd{animation:cmd ${T}s infinite}@keyframes cmd{0%,${pct(fadeAt)}%{opacity:1}${pct(fadeAt + 0.8)}%,100%{opacity:0}}`;
+    css += '@media (prefers-reduced-motion:reduce){*{animation:none!important}.cover{display:none}}';
     const y0 = TOP + PAD + LH - 5;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title)}">
 <style>${css}</style>

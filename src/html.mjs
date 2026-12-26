@@ -64,7 +64,7 @@ export function toHtml(r, extra = {}) {
     spikes: extra.spikes || [],
     duplicates: extra.duplicates || null,
     probe: extra.probe || null,
-    changes: extra.changes ? { ...extra.changes, errorsUp: extra.changes.errorsUp.map((/** @type {any} */ x) => ({ ...x, minutes: minutesOf(x) })) } : null,
+    changes: extra.changes ? { ...extra.changes, errorsUp: extra.changes.errorsUp.map((/** @type {any} */ x) => ({ ...x, ...minutesOf(x) })) } : null,
     // the timeline itself stays in errors.json; the page gets the busiest stretch as text
     // only the fields the tool writes (a hand-written errors.json with other keys passes nothing else into the page)
     errors: errorsOk ? { ...errorsOk, endpoints: errorsOk.endpoints.map((/** @type {any} */ e) => { const { timeline, ...x } = e; return { ...x, peak: peakText(peakWindow(timeline)) }; }) } : null, // eslint-disable-line no-unused-vars
@@ -74,7 +74,10 @@ export function toHtml(r, extra = {}) {
   };
   function minutesOf(/** @type {any} */ x) {
     const e = (extra.errors?.endpoints || []).find((/** @type {any} */ y) => y.method === x.method && (y.op || y.path) === x.path);
-    return e ? peakText(peakWindow(e.timeline)) : '';
+    const w = e ? peakWindow(e.timeline) : null, minutes = peakText(w);
+    // the minute a one-hour burst starts, only when the stretch lies in that hour of today
+    const hh = x.burst ? `${extra.changes.today} ${String(x.burstHour).padStart(2, '0')}:` : '';
+    return { minutes, ...(minutes && w && hh && w.from.startsWith(hh) ? { burstMinute: w.from.slice(14, 16) } : {}) };
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return `<!doctype html>
@@ -219,7 +222,7 @@ function changesLead(c) {
     stat('5xx' + inHours, [el('span', { class: 'o' }, fmt(Math.round(x.e5Before)) + ' → '), fmt(x.e5)], 'before → today' + (x.e5NotCompared ? ', and ' + fmt(x.e5NotCompared) + ' in other hours' : ''), 'bad'),
     at ? stat(x.burst ? S.burstHour : S.firstJump, at.slice(0, cut), at.slice(cut + 1) + (x.burst ? ', ' + S.burst + early : '')) : null,
     t ? stat(S.took + inHours, t.range, [t.timeout ? el('b', {}, S.timeout) : 'most of them', measured(t, x.e5)]) : null,
-    traffic), at ? 'check what was released or changed just before ' + at + '.' : step, partial),
+    traffic), at ? (texts ? step.slice(0, -1) + ', then check' : 'check') + ' what was released or changed ' + (x.burstMinute ? 'just before ' + hl(hour, x.burstMinute) : 'shortly before ' + at + ' or within that hour') + '.' : step, partial),
     Array.isArray(x.hourly5xx) && x.hourly5xx.some((v) => v > 0) ? card('5xx per hour today, ' + name + ' (UTC)', x.minutes || null, hours(x.hourly5xx, '5xx per hour, ' + name, c.upToHour)) : null];
 }
 function lists() {
@@ -235,6 +238,8 @@ const TABS = [
 ];
 function top(l) {
   const out = [];
+  // what fails today comes before a spike of the last days that may be over
+  if (D.changes) for (const x of D.changes.errorsUp) out.push([x.method, x.path, fmt(x.e5) + ' × 5xx ' + (D.changes.comparedHours <= D.changes.upToHour ? 'in compared hours' : 'today') + ' (before ' + fmt(Math.round(x.e5Before)) + ')', 'changes']);
   for (const x of D.spikes) out.push([x.method, x.path, pct(x.errors5xx, x.calls) + ' 5xx in the last ' + x.window + ' ' + (x.window === 1 ? S.day : S.days) + ' (before ' + (x.wholeShare * 100).toFixed(2) + '%)', 'spikes']);
   const over = new Set(l.w.serverErrors.map((e) => e.m + ' ' + e.p));
   const slow = (e) => e.tk && e.tk.timeout ? '; ' + S.took + ' ' + e.tk.top + ': ' + S.timeout : '';
@@ -247,7 +252,7 @@ function top(l) {
   const seen = new Set();
   return out.filter(([m, p]) => !seen.has(m + ' ' + p) && seen.add(m + ' ' + p)).slice(0, 8);
 }
-const hl = (h) => { const u = String(h).padStart(2, '0') + ':00 UTC'; if (!D.tz || !D.changes) return u; try { return u + ' (' + new Intl.DateTimeFormat('en-US', { timeZone: D.tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(new Date(D.changes.today + 'T' + String(h).padStart(2, '0') + ':00:00Z')) + ')'; } catch { return u; } };
+const hl = (h, m = '00') => { const u = String(h).padStart(2, '0') + ':' + m + ' UTC'; if (!D.tz || !D.changes) return u; try { return u + ' (' + new Intl.DateTimeFormat('en-US', { timeZone: D.tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(new Date(D.changes.today + 'T' + String(h).padStart(2, '0') + ':' + m + ':00Z')) + ')'; } catch { return u; } };
 const rps = (x) => x >= 10 ? x.toFixed(0) : x >= 1 ? x.toFixed(1) : x >= 0.01 ? x.toFixed(2) : x > 0 ? '<0.01' : '0';
 const chg = (a, b) => b ? (a >= b ? '+' : '') + ((a / b - 1) * 100).toFixed(0) + '%' : 'new';
 function view(l) {

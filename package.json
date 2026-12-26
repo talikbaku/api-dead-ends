@@ -1,7 +1,7 @@
 {
   "name": "api-dead-ends",
   "version": "0.6.0",
-  "description": "Find API endpoints that fail, are never called, or are missing from your OpenAPI spec — from logs and metrics you already have. Shadow & zombie API inventory. Shows 5xx that look like timeouts and what changed today, even without a spec. CLI that only reads (except an opt-in staging logging probe), MCP server, UTCP manual, Claude Code plugin.",
+  "description": "Find API endpoints that fail, are never called, or are missing from your OpenAPI spec — from logs and metrics you already have. Shadow & zombie API inventory. Also what changed today (hourly data) and 5xx that look like timeouts (duration field). CLI that only reads (except an opt-in staging logging probe), MCP server, UTCP manual, Claude Code plugin.",
   "keywords": [
     "openapi",
     "swagger",

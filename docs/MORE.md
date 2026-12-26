@@ -222,7 +222,7 @@ Export request counts per method and path from your logs or APM for as long a wi
 Everything in the "Undocumented" section: method + path pairs that real clients called but your spec does not describe. Debug and admin paths answering 2xx are flagged.
 
 ### Does it work without an OpenAPI spec?
-Yes. Build one from your framework's route list with `spec from-routes` (Rails, Flask, Django, Spring, Gin, Echo, Laravel, Express…).
+Yes. Without `--spec` the report covers errors, durations and changes from the traffic alone. For undocumented and not-called endpoints build a spec from your framework's route list with `spec from-routes` (Rails, Flask, Django, Spring, Gin, Echo, Laravel, Express…).
 
 ### Does it send my logs anywhere?
 No. It reads aggregated counts locally. The only network access is what you start yourself: `fetch elasticsearch` / `fetch kibana` / `fetch victorialogs` to your own cluster, `probe <url>` to the site you name, and `logging-probe send --url` to the staging URL you name (marked test requests, GET/HEAD only unless you add two explicit flags; your logs are read locally by `logging-probe verify`).

@@ -13,7 +13,7 @@
 
 **Website:** [talik.dev/api-dead-ends](https://talik.dev/api-dead-ends/)
 
-OpenAPI vs real traffic: compares your spec (or your framework's route list) with request counts from your logs, APM or metrics, and finds unused API endpoints, endpoints not called in production, shadow APIs and zombie APIs — an API inventory from facts. No spec yet? It still reports errors, timeouts and what changed today from the traffic alone. Local, never changes your code, zero dependencies, any language.
+OpenAPI vs real traffic: compares your spec (or your framework's route list) with request counts from your logs, APM or metrics, and finds unused API endpoints, endpoints not called in production, shadow APIs and zombie APIs — an API inventory from facts. No spec yet? Start with errors from the traffic alone, then add a spec or route list to see what is undocumented or never called. Timeouts need a duration field, "what changed today" needs hourly data. Local, never changes your code, zero dependencies, any language.
 
 **Install** (Node.js 20+, no dependencies):
 
@@ -46,7 +46,7 @@ Short docs: https://github.com/talikbaku/api-dead-ends/blob/main/llms.txt
 | | Finding | Example |
 |---|---|---|
 | ✖ | **Broken** — share of 5xx per endpoint, plus endpoints with many client errors (4xx); `--error-count N` also catches busy endpoints with many 5xx under 1% | `POST /promo/apply` — 23% of calls end in 500 |
-| ⏱ | **Looks like a timeout** — how long the 5xx took, when most of them took about the same 5 s or more (needs a duration field) | `POST /payments` — 5xx took 30–60 s |
+| ⏱ | **Looks like a timeout** — how long the 5xx took, when most of them took about the same 5 s or more (needs a duration field; `fetch` from Kibana, Elasticsearch or VictoriaLogs) | `POST /payments` — 5xx took 30–60 s |
 | Δ | **What changed today** — 5xx up against the same hours before, the first hour with a jump and the busiest minutes (hourly table) | `POST /payments` — burst at 14:00 UTC, not a trend |
 | ! | **Undocumented (shadow)** — called in production, missing from the spec | `GET /api/v1/products/{id}/reviews` — 34,507 calls |
 | ○ | **Not called** in the window — with the window length and a confidence level | `POST /orders/{id}/repeat` — 0 calls in 30 days |
@@ -60,11 +60,11 @@ Short docs: https://github.com/talikbaku/api-dead-ends/blob/main/llms.txt
 
 ## Why not just Datadog, Sentry or an AI?
 
-- **Spec vs reality.** Monitoring shows what is called; it doesn't know what your spec promises. api-dead-ends puts both side by side.
+- **Spec vs reality, without a platform.** Datadog can flag undocumented and unused endpoints too, with App and API Protection enabled and your spec uploaded. api-dead-ends does it locally from counts you export: no agent, no account.
 - **Numbers come from code, not from a model.** Same input → same report. AI is optional, on top.
 - **CI fails only on what's new** — a new undocumented endpoint or growing use of a deprecated one. Never on "not called".
 
-**Verified on real production data:** Elasticsearch / Kibana / OpenSearch · VictoriaLogs with Kong gateway JSON access logs and a Rails route list as the spec.
+**Verified on real production data:** Elasticsearch / Kibana / OpenSearch · VictoriaLogs with Kong gateway JSON access logs and a Rails route list as the spec. New in 0.6.0 and so far tested only on synthetic data (local Elasticsearch 8.19 and VictoriaLogs 1.57): request duration and two records per request.
 **Built from vendor docs, feedback welcome:** Datadog APM & Logs · Prometheus / Thanos / Mimir / VictoriaMetrics · Loki · App Insights · CloudWatch · Athena · BigQuery · New Relic · Dynatrace · Splunk · nginx / Apache / JSON access logs · any CSV
 
 ```mermaid
@@ -309,7 +309,7 @@ All data in `examples/` is synthetic.
 
 - **Window.** Logs often keep 7–30 days; monthly jobs may not show up. Confidence: low < 35 days, medium < 90, high ≥ 90. APM metrics keep months — prefer them for "not called".
 - **Coverage.** Traffic that bypasses the logged layer, or endpoints that don't log, are invisible.
-- **Verified sources.** Elasticsearch/Kibana and VictoriaLogs (Kong JSON access logs) are verified on real production data; the other adapters are built from vendor docs — please report parsing problems.
+- **Verified sources.** Elasticsearch/Kibana and VictoriaLogs (Kong JSON access logs) are verified on real production data, except the 0.6.0 queries for request duration and two records per request (synthetic data on local servers so far); the other adapters are built from vendor docs — please report parsing problems.
 
 ## Family
 
