@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { toHtml } from '../src/html.mjs';
 import { classify } from '../src/classify.mjs';
 import { computeChanges } from '../src/changes.mjs';
+import { toMarkdown, toTerminal } from '../src/report.mjs';
 import { loadSpec } from '../src/spec.mjs';
 
 const SPEC = loadSpec({ paths: { '/api/pay': { post: {} }, '/api/ok': { get: {} } } });
@@ -59,7 +60,7 @@ test('page: without earlier days it says that nothing was compared, never that a
   const html = toHtml(classify([], SPEC, {}), { changes: { ...computeChanges([{ method: 'POST', path: '/api/pay', calls: 500, status: new Map([['500', 400], ['200', 100]]), day: DAYS[2], hour: `${DAYS[2]}T09`, first_seen: '', last_seen: '' }], SPEC, { now: Date.parse('2026-03-20') }) } });
   const q = open(html.replace("? 'changes' : 'overview', win", "? 'changes' : 'changes', win"));
   assert.equal(q.lead.children[0].textContent, 'Nothing to compare today with yet');
-  assert.match(q.lead.textContent, /fetch with --days 3 or more/);
+  assert.match(q.lead.textContent, /No earlier day in the data has these hours\..*Next: fetch with --days 3 or more\./);
   assert.ok(q.tiles.includes('5xx today | 400 | 80.0% of requests'), q.tiles.join('\n'));
   assert.doesNotMatch(q.main.textContent, /No endpoint returns clearly more/);
 });
@@ -86,4 +87,33 @@ test('page: hours without data have no bar and the chart says so', () => {
 test('page: long paths wrap in headings', () => {
   const css = toHtml(classify([], SPEC, {}), {}).match(/<style>([\s\S]*?)<\/style>/)[1];
   assert.match(css, /\.card h2\{overflow-wrap:anywhere/); assert.match(css, /\.lead h2\{[^}]*overflow-wrap:anywhere/);
+});
+
+/** One row per hour for POST /api/pay from hour `from` (index into the hours of DAYS[1] + DAYS[2]) on. */
+const rolling = (from, to, e5) => Array.from({ length: to - from + 1 }, (_, i) => {
+  const at = from + i, hour = `${DAYS[at < 24 ? 1 : 2]}T${String(at % 24).padStart(2, '0')}`, n = e5(at >= 24, at % 24);
+  return { method: 'POST', path: '/api/pay', calls: 100 + n, status: new Map([['200', 100], ...(n ? [['500', n]] : [])]), day: hour.slice(0, 10), hour, first_seen: '', last_seen: '' };
+});
+const NOW = { now: Date.parse('2026-03-20') };
+
+test('changes: the last 24 hours have no hour in common, so nothing is "up"', () => {
+  const rows = rolling(16, 39, () => 40), c = computeChanges(rows, SPEC, NOW);
+  assert.deepEqual([c.previousDays, c.comparedHours, c.errorsUp, c.appeared, c.callsUp], [[], 0, [], [], []]);
+  assert.equal(c.totals.e5, 640, "today's own numbers stay");
+  const r = classify(rows, SPEC, { days: 1 });
+  assert.match(toMarkdown(r, { changes: c }), /\| 5xx \| 640 \| — \| — \|/);
+  const t = toTerminal(r, { changes: c });
+  assert.match(t, /Today, nothing to compare with yet: 2,240 requests, 640 × 5xx/); assert.doesNotMatch(t, /before 0/);
+});
+
+test('changes: with some hours in common only those are compared', () => {
+  // yesterday from 10:00, today to 15:59, steady 40 per hour: 6 hours in common
+  const steady = computeChanges(rolling(10, 39, () => 40), SPEC, NOW);
+  assert.deepEqual([steady.comparedHours, steady.totals.e5, steady.totals.e5Before, steady.errorsUp.length], [6, 240, 240, 0]);
+  assert.equal(steady.perHour[9].notCompared, true); assert.equal('notCompared' in steady.perHour[10], false);
+  assert.match(steady.note, /Only 6 of 16 hours are compared/);
+  const rows = rolling(10, 39, (today, h) => (today && (h === 3 || h === 12) ? 100 : 0)), c = computeChanges(rows, SPEC, NOW);
+  assert.deepEqual([c.errorsUp[0].e5, c.errorsUp[0].e5Before, c.errorsUp[0].firstErrorHour], [100, 0, 12]);
+  const p = open(toHtml(classify(rows, SPEC, { days: 2 }), { changes: c }));
+  assert.match(p.lead.textContent, /Only 6 of 16 hours are compared/);
 });

@@ -2441,6 +2441,7 @@
       "2026-11-23",
       "2026-11-22"
     ],
+    "comparedHours": 24,
     "totals": {
       "calls": 143078,
       "callsBefore": 129523.5,
