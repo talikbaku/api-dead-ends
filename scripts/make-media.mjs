@@ -63,18 +63,22 @@ ${body}
 
 /**
  * One question → headline, big numbers, one chart. Plays once and stops; with reduced motion it is static.
- * @param {{ title: string, command: string, headline: string, cards: Array<{ label: string, value: string, note: string, color: string }>, chart: { title: string, values: number[] }, next: string, footnote: string, file: string }} o
+ * @param {{ title: string, prompt: string, headline: string, cards: Array<{ label: string, value: string, note: string, color: string }>, chart: { title: string, values: number[] }, next: string, footnote: string, file: string }} o
  */
 function cards(o) {
-  const W = 760, H = 468, PAD = 20, GAP = 12, CW = (W - 2 * PAD - 3 * GAP) / 4;
+  const W = 760, H = 574, DY = 106, PAD = 20, GAP = 12, CW = (W - 2 * PAD - 3 * GAP) / 4;
   const max = Math.max(...o.chart.values), peak = o.chart.values.indexOf(max), step = (W - 2 * PAD) / o.chart.values.length;
   const BASE = 366, BAR = 72;
   const bx = (/** @type {number} */ i) => PAD + i * step;
   const hour = (/** @type {number} */ i) => `${String(i).padStart(2, '0')}:00`;
   for (const [name, c] of Object.entries(THEMES)) {
-    const css = `text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:13px;white-space:pre}`
+    const css = `text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}`
       + '@keyframes in{from{opacity:0;transform:translateY(8px)}}@keyframes up{from{transform:scaleY(0)}}.a{animation:in .4s ease-out both}'
       + `.p{animation:up .6s ease-out 2.7s both;transform-origin:0 ${BASE}px}@media (prefers-reduced-motion:reduce){.a,.p{animation:none}}`;
+    // Two lines, broken at the comma nearest the middle: room for wider system fonts.
+    const commas = [...o.prompt.matchAll(/, /g)].map((m) => m.index + 1);
+    const cut = commas.sort((a, b) => Math.abs(a - o.prompt.length / 2) - Math.abs(b - o.prompt.length / 2))[0] ?? o.prompt.length;
+    const ask = [o.prompt.slice(0, cut), o.prompt.slice(cut + 1)].map((t, i) => `<text x="${PAD + 16}" y="${101 + i * 28}" font-size="21" font-weight="600" fill="${c.text}">${esc(t)}</text>`).join('');
     const at = (/** @type {number} */ s) => `class="a" style="animation-delay:${s}s"`;
     const tiles = o.cards.map((k, i) => {
       const x = PAD + i * (CW + GAP);
@@ -91,14 +95,17 @@ function cards(o) {
 <path d="M0.5 10.5a10 10 0 0 1 10-10h${W - 21}a10 10 0 0 1 10 10v16h-${W - 1}z" fill="${c.bar}"/>
 <circle cx="18" cy="14" r="5" fill="#ff5f57"/><circle cx="36" cy="14" r="5" fill="#febc2e"/><circle cx="54" cy="14" r="5" fill="#28c840"/>
 <text x="${W / 2}" y="18" text-anchor="middle" font-size="12" fill="${c.dim}">${esc(o.title)}</text>
-<text class="m" x="${PAD}" y="56" fill="${c.dim}">${esc(o.command)}</text>
+<rect x="${PAD}" y="44" width="${W - 2 * PAD}" height="104" rx="14" fill="none" stroke="${c.user}" stroke-width="2"/>
+<text x="${PAD + 16}" y="70" font-size="14" font-weight="700" fill="${c.user}">You ask</text>
+${ask}
+<g transform="translate(0 ${DY})"><text ${at(0.4)} x="${PAD}" y="72" font-size="14" font-weight="700" fill="${c.user}">Claude answers</text>
 <text ${at(0.4)} x="${PAD}" y="106" font-size="26" font-weight="700" fill="${c.text}">${esc(o.headline)}</text>
 ${tiles}
 <g ${at(2.4)}><text x="${PAD}" y="272" font-size="14" fill="${c.text}">${esc(o.chart.title)}</text>${bars}
 <text x="${(bx(peak) + step + 4).toFixed(1)}" y="${BASE - BAR + 18}" font-size="20" font-weight="700" fill="${c.red}">${max}</text>
 ${[0, 6, peak, o.chart.values.length - 1].map(tick).join('')}</g>
 <g ${at(3.2)}><text x="${PAD}" y="422" font-size="16" font-weight="700" fill="${c.prompt}">${esc(o.next)}</text>
-<text x="${PAD}" y="447" font-size="13" fill="${c.dim}">${esc(o.footnote)}</text></g>
+<text x="${PAD}" y="447" font-size="13" fill="${c.dim}">${esc(o.footnote)}</text></g></g>
 </svg>
 `;
     writeFileSync(OUT + `${o.file}-${name}.svg`, svg);
@@ -132,6 +139,6 @@ console.log('report-{light,dark}.svg');
 // 2. Optional: a real Claude Code session with the plugin.
 if (process.argv[2]) {
   const s = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  cards({ title: 'Claude Code + api-dead-ends plugin', command: `claude "${s.prompt}"`, ...s, file: 'claude' });
+  cards({ title: 'Claude Code + api-dead-ends plugin', ...s, file: 'claude' });
   console.log('claude-{light,dark}.svg');
 }
