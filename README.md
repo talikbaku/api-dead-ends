@@ -172,10 +172,10 @@ From the synthetic demo in [`examples/`](examples/) — [full report](examples/r
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/claude-dark.svg">
-  <img src="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/claude-light.svg" width="720" alt="Claude Code with the api-dead-ends plugin: it reads the incident report and says that POST /payments returned 65 502s on 24 November, mostly between 14:31 and 14:33 UTC, very likely a timeout because 60 of them took 30–60 s, and lists three endpoints with no calls in 30 days, noting that this does not prove they are dead">
+  <img src="https://raw.githubusercontent.com/talikbaku/api-dead-ends/main/docs/media/claude-light.svg" width="720" alt="Claude Code with the api-dead-ends plugin, asked what broke on 24 November. Answer: POST /payments broke and it looks like a timeout. 5xx errors a day went from 2.5 to 65, starting with a 3-minute burst at 14:31 UTC; 60 of 65 failures took 30–60 s; 3 endpoints had no calls in 30 days, which is not proof they are dead">
 </picture>
 
-<sub>A real Claude Code run with the plugin (0.6.0) on the synthetic Shop API from `examples/`; steps and answer abridged.</sub>
+<sub>A real Claude Code run with the plugin (0.6.0) on the synthetic Shop API from `examples/`; its answer condensed into cards, same numbers.</sub>
 
 **Claude Code plugin** (MCP server + a skill with guardrails):
 

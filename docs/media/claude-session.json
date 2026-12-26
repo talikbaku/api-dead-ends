@@ -1,5 +1,5 @@
 {
-  "source": "Real `claude -p` run (Claude Code 2.1.358) with --plugin-dir (api-dead-ends 0.6.0) on the synthetic Shop API from examples/, 2026-12-25. `.api-dead-ends/incident.agent.json` was written before the run by `report --include-today --errors … --data-only`. Steps and answer abridged (sentences kept verbatim, table flattened, Markdown removed).",
+  "source": "Real `claude -p` run (Claude Code 2.1.358) with --plugin-dir (api-dead-ends 0.6.0) on the synthetic Shop API from examples/, 2026-12-25. `.api-dead-ends/incident.agent.json` was written before the run by `report --include-today --errors … --data-only`. The image condenses `answer` into `cards`; `chart` is `changes.errorsUp[0].hourly5xx` from the same incident.agent.json. `answer` is abridged, sentences kept verbatim.",
   "prompt": "What broke on 24 November, since when, is it a timeout, and what does nobody call?",
   "steps": [
     "Skill api-dead-ends:api-health",
@@ -7,5 +7,63 @@
     "Read openapi.json",
     "Grep observability/usage.csv"
   ],
-  "answer": "POST /payments broke on 24 November, in a short burst of 502s that looks like a timeout.\n\nWhat broke\nPOST /payments returned 65 502s out of 2,676 calls that day, against an average of 2.5 on the two days before. It wasn't a traffic spike: successful payments stayed normal, at 199 that hour.\nSince when\nThe main burst was 14:31–14:33 UTC, with 62 of the 65 errors.\nIs it a timeout?\nVery likely yes. 60 of the 65 failures took 30–60 s, and the other 5 were in the bucket just below. I can't confirm the cause: the report leaves out the error texts, and this folder has no handler code.\nWhat nobody calls\nThese had no calls from 26 October to 24 November: POST /orders/{id}/repeat, GET /admin/stats, GET /export/orders.csv (looks periodic, so 30 days may be too short).\nThis doesn't prove they're dead, as they may be rare or not logged.\nNext step: was there a release, or a payment provider incident, around 14:30 UTC?"
+  "answer": "POST /payments broke on 24 November, in a short burst of 502s that looks like a timeout.\n\nWhat broke\nPOST /payments returned 65 502s out of 2,676 calls that day, against an average of 2.5 on the two days before. It wasn't a traffic spike: successful payments stayed normal, at 199 that hour.\nSince when\nThe main burst was 14:31–14:33 UTC, with 62 of the 65 errors.\nIs it a timeout?\nVery likely yes. 60 of the 65 failures took 30–60 s, and the other 5 were in the bucket just below. I can't confirm the cause: the report leaves out the error texts, and this folder has no handler code.\nWhat nobody calls\nThese had no calls from 26 October to 24 November: POST /orders/{id}/repeat, GET /admin/stats, GET /export/orders.csv (looks periodic, so 30 days may be too short).\nThis doesn't prove they're dead, as they may be rare or not logged.\nNext step: was there a release, or a payment provider incident, around 14:30 UTC?",
+  "headline": "POST /payments broke. It looks like a timeout.",
+  "cards": [
+    {
+      "label": "What broke",
+      "value": "2.5 → 65",
+      "note": "5xx errors a day",
+      "color": "red"
+    },
+    {
+      "label": "Since when",
+      "value": "14:31",
+      "note": "UTC, 3-minute burst",
+      "color": "text"
+    },
+    {
+      "label": "Is it a timeout?",
+      "value": "30–60 s",
+      "note": "60 of 65 failures",
+      "color": "yellow"
+    },
+    {
+      "label": "Nobody calls",
+      "value": "3",
+      "note": "endpoints in 30 days*",
+      "color": "cyan"
+    }
+  ],
+  "chart": {
+    "title": "5xx per hour, POST /payments, 24 November (UTC)",
+    "values": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      65,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "next": "Next: was there a release or a payment provider incident around 14:30?",
+  "footnote": "* Not proof they are dead: they may be rare or not logged."
 }

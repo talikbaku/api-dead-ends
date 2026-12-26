@@ -1,7 +1,7 @@
 // Builds the animated terminal SVGs for the README from REAL output (no mock-ups).
 //   node scripts/make-media.mjs            → docs/media/report-{light,dark}.svg
-//   node scripts/make-media.mjs <session.json>  also → docs/media/claude-{light,dark}.svg
-// <session.json>: { "prompt": "...", "steps": ["tool call", ...], "answer": "final text" } taken from a real `claude -p` run.
+//   node scripts/make-media.mjs docs/media/claude-session.json  also → docs/media/claude-{light,dark}.svg
+// <session.json>: a real `claude -p` run: prompt, steps, answer, and the cards/chart that condense that answer.
 // Animated SVG uses only CSS (GitHub renders <img> SVGs without scripts or external fonts).
 
 import { spawnSync } from 'node:child_process';
@@ -61,6 +61,50 @@ ${body}
   }
 }
 
+/**
+ * One question → headline, big numbers, one chart. Plays once and stops; with reduced motion it is static.
+ * @param {{ title: string, command: string, headline: string, cards: Array<{ label: string, value: string, note: string, color: string }>, chart: { title: string, values: number[] }, next: string, footnote: string, file: string }} o
+ */
+function cards(o) {
+  const W = 760, H = 468, PAD = 20, GAP = 12, CW = (W - 2 * PAD - 3 * GAP) / 4;
+  const max = Math.max(...o.chart.values), peak = o.chart.values.indexOf(max), step = (W - 2 * PAD) / o.chart.values.length;
+  const BASE = 366, BAR = 72;
+  const bx = (/** @type {number} */ i) => PAD + i * step;
+  const hour = (/** @type {number} */ i) => `${String(i).padStart(2, '0')}:00`;
+  for (const [name, c] of Object.entries(THEMES)) {
+    const css = `text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:13px;white-space:pre}`
+      + '@keyframes in{from{opacity:0;transform:translateY(8px)}}@keyframes up{from{transform:scaleY(0)}}.a{animation:in .4s ease-out both}'
+      + `.p{animation:up .6s ease-out 2.7s both;transform-origin:0 ${BASE}px}@media (prefers-reduced-motion:reduce){.a,.p{animation:none}}`;
+    const at = (/** @type {number} */ s) => `class="a" style="animation-delay:${s}s"`;
+    const tiles = o.cards.map((k, i) => {
+      const x = PAD + i * (CW + GAP);
+      return `<g ${at(+(0.8 + i * 0.4).toFixed(1))}><rect x="${x}" y="130" width="${CW}" height="108" rx="10" fill="${c.bar}" stroke="${c.border}"/>
+<text x="${x + 14}" y="155" font-size="14" fill="${c.text}">${esc(k.label)}</text>
+<text x="${x + 14}" y="196" font-size="34" font-weight="700" fill="${c[k.color]}">${esc(k.value)}</text>
+<text x="${x + 14}" y="222" font-size="14" fill="${c.text}">${esc(k.note)}</text></g>`;
+    }).join('\n');
+    const bars = o.chart.values.map((v, i) => { const h = v ? Math.max(4, (v / max) * BAR) : 2; return `<rect${i === peak ? ' class="p"' : ''} x="${(bx(i) + 3).toFixed(1)}" y="${BASE - h}" width="${(step - 6).toFixed(1)}" height="${h}" rx="${v ? 3 : 1}" fill="${v ? c.red : c.border}"/>`; }).join('');
+    const tick = (/** @type {number} */ i) => `<text x="${(bx(i) + step / 2).toFixed(1)}" y="${BASE + 18}" text-anchor="middle" font-size="13" fill="${c.text}"${i === peak ? ' font-weight="700"' : ''}>${hour(i)}</text>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title)}">
+<style>${css}</style>
+<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="10" fill="${c.bg}" stroke="${c.border}"/>
+<path d="M0.5 10.5a10 10 0 0 1 10-10h${W - 21}a10 10 0 0 1 10 10v16h-${W - 1}z" fill="${c.bar}"/>
+<circle cx="18" cy="14" r="5" fill="#ff5f57"/><circle cx="36" cy="14" r="5" fill="#febc2e"/><circle cx="54" cy="14" r="5" fill="#28c840"/>
+<text x="${W / 2}" y="18" text-anchor="middle" font-size="12" fill="${c.dim}">${esc(o.title)}</text>
+<text class="m" x="${PAD}" y="56" fill="${c.dim}">${esc(o.command)}</text>
+<text ${at(0.4)} x="${PAD}" y="106" font-size="26" font-weight="700" fill="${c.text}">${esc(o.headline)}</text>
+${tiles}
+<g ${at(2.4)}><text x="${PAD}" y="272" font-size="14" fill="${c.text}">${esc(o.chart.title)}</text>${bars}
+<text x="${(bx(peak) + step + 4).toFixed(1)}" y="${BASE - BAR + 18}" font-size="20" font-weight="700" fill="${c.red}">${max}</text>
+${[0, 6, peak, o.chart.values.length - 1].map(tick).join('')}</g>
+<g ${at(3.2)}><text x="${PAD}" y="422" font-size="16" font-weight="700" fill="${c.prompt}">${esc(o.next)}</text>
+<text x="${PAD}" y="447" font-size="13" fill="${c.dim}">${esc(o.footnote)}</text></g>
+</svg>
+`;
+    writeFileSync(OUT + `${o.file}-${name}.svg`, svg);
+  }
+}
+
 // 1. Real `report` run on the synthetic Shop API example.
 // Written to a temp folder: examples/report belongs to make-examples.mjs.
 const tmp = mkdtempSync(join(tmpdir(), 'ade-media-'));
@@ -88,18 +132,6 @@ console.log('report-{light,dark}.svg');
 // 2. Optional: a real Claude Code session with the plugin.
 if (process.argv[2]) {
   const s = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  const wrap = (t, w = 92) => t.split('\n').flatMap((p) => { const o = []; let line = ''; for (const word of p.split(' ')) { if ((line + ' ' + word).trim().length > w) { o.push(line); line = word; } else line = (line + ' ' + word).trim(); } o.push(line); return o; });
-  terminal({
-    title: 'Claude Code + api-dead-ends plugin',
-    command: `claude "${s.prompt}"`,
-    lines: [
-      ...s.steps.map((t) => ({ text: `  ⏺ ${t}`, color: 'user' })),
-      { text: '' },
-      ...wrap(s.answer).map((text) => ({ text, ...(/^(What broke$|Since when$|Is it a timeout\?$|What nobody calls$|POST \/payments broke)/.test(text) ? { bold: true } : {}) })),
-    ],
-    width: 790,
-    cycle: 24,
-    file: 'claude',
-  });
+  cards({ title: 'Claude Code + api-dead-ends plugin', command: `claude "${s.prompt}"`, ...s, file: 'claude' });
   console.log('claude-{light,dark}.svg');
 }
