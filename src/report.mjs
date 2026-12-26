@@ -114,7 +114,7 @@ export function toMarkdown(r, opt = {}) {
     const f1 = (/** @type {number} */ x) => n(Math.round(x));
     sec(`What changed today (${ch.today}, 00:00–${String(ch.upToHour).padStart(2, '0')}:59 UTC vs the same hours before)`, ['', 'Today', 'Before (avg)', 'Change'],
       ch.previousDays?.length ? [['Requests', f1(ch.totals.calls), f1(ch.totals.callsBefore), ratio(ch.totals.calls, ch.totals.callsBefore)], ['5xx', f1(ch.totals.e5), f1(ch.totals.e5Before), ratio(ch.totals.e5, ch.totals.e5Before)]] : [['Requests', f1(ch.totals.calls), '—', '—'], ['5xx', f1(ch.totals.e5), '—', '—']],
-      ch.note);
+      ch.note + (ch.totals.e5NotCompared ? ` ${f1(ch.totals.e5NotCompared)} more 5xx today are in hours that were not compared.` : ''));
     if (ch.load) L.push(`Load: peak ${rps(ch.load.peakRps)} req/s at ${hourLabel(ch.today, ch.load.peakHour, opt.tz)}${ch.previousDays?.length ? ` (before: ${rps(ch.load.peakRpsBefore)} req/s at ${hourLabel(ch.today, ch.load.peakHourBefore, opt.tz)})` : ''}.`, '');
     if (ch.loadAndErrors?.length) sec('Calls and 5xx up together', ['Method', 'Path', 'Calls change', '5xx today', 'Before (avg)', 'Peak req/s'],
       ch.loadAndErrors.slice(0, TOP).map((/** @type {any} */ x) => [txt(x.method), code(x.path), ratio(x.calls, x.callsBefore), f1(x.e5), f1(x.e5Before), rps(x.peakRps)]),
@@ -246,7 +246,7 @@ export function toTerminal(r, opt = {}) {
     if (!ch.previousDays?.length) L.push(`${c.b}Δ Today, nothing to compare with yet: ${n(ch.totals.calls)} requests, ${n(ch.totals.e5)} × 5xx${c.x}`);
     else L.push(`${c.b}Δ Today vs the same hours before: requests ${pc(ch.totals.calls, ch.totals.callsBefore)}, 5xx ${n(ch.totals.e5)} (before ${n(Math.round(ch.totals.e5Before))})${c.x}`);
     if (!ch.previousDays?.length) L.push(`${c.d}  ${ch.note}${c.x}`);
-    else if (ch.comparedHours <= ch.upToHour) L.push(`${c.d}  only ${ch.comparedHours} of ${ch.upToHour + 1} hours compared: the earlier days have no data for the others${c.x}`);
+    else if (ch.comparedHours <= ch.upToHour) L.push(`${c.d}  only ${ch.comparedHours} of ${ch.upToHour + 1} hours compared: the earlier days have no data for the others${ch.totals.e5NotCompared ? `; ${n(ch.totals.e5NotCompared)} more 5xx today in hours not compared` : ''}${c.x}`);
     // one line per endpoint: 5xx, start hour and, when calls rose with them, the calls change
     const together = new Set((ch.loadAndErrors || []).map((/** @type {any} */ x) => `${x.method} ${x.path}`));
     for (const x of ch.errorsUp.slice(0, top)) L.push(row(x.method, x.path, `${n(x.e5)} × 5xx (before ${n(Math.round(x.e5Before))})${x.burst ? `, burst in one hour (${hourLabel(ch.today, x.burstHour, opt.tz)}), not a trend` : x.firstErrorHour == null ? '' : `, first jump at ${hourLabel(ch.today, x.firstErrorHour, opt.tz)}`}${together.has(`${x.method} ${x.path}`) ? `, calls ${pc(x.calls, x.callsBefore)} too` : ''}${(() => { const m = peakText(peakWindow((opt.errors?.endpoints || []).find((/** @type {any} */ e) => e.method === x.method && (e.op || e.path) === x.path)?.timeline)); return m ? `; ${m}` : ''; })()}`));

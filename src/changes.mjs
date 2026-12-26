@@ -34,13 +34,15 @@ export function computeChanges(rows, spec, opt = {}) {
   const H = upTo + 1;
   const candidates = Array.from({ length: opt.days ?? 2 }, (_, i) => shift(today, -(i + 1)));
   // a previous day counts for an hour only if the data has that hour (an export may start mid-day)
-  const hrSet = new Set(hrs);
-  const daysAt = Array.from({ length: H }, (_, h) => candidates.filter((d) => hrSet.has(`${d}T${String(h).padStart(2, '0')}`)).length);
+  // … that is, when the hour lies inside the export: an hour without rows after its start had no traffic (a quiet night), a real 0
+  const first = /** @type {string} */ (hrs[0]), daysIn = new Set(hrs.map((h) => h.slice(0, 10)));
+  const covered = (/** @type {string} */ d, /** @type {number} */ h) => daysIn.has(d) && `${d}T${String(h).padStart(2, '0')}` >= first;
+  const daysAt = Array.from({ length: H }, (_, h) => candidates.filter((d) => covered(d, h)).length);
   // like with like: an hour no previous day has (a rolling 24 h export) is not compared, never read as "0 before"
   const base = daysAt.some((n) => n > 0);
   const counts = (/** @type {number} */ h) => !base || daysAt[h] > 0;
   const compared = daysAt.filter((n) => n > 0).length;
-  const prevDays = candidates.filter((d) => daysAt.some((_, h) => hrSet.has(`${d}T${String(h).padStart(2, '0')}`)));
+  const prevDays = candidates.filter((d) => daysAt.some((_, h) => covered(d, h)));
   // noise (preflight, scanner paths, 404-only) counts in the totals but is no endpoint: its raw paths stay out
   const noise = noiseKeys(rows, spec, { keepPreflight: opt.keepPreflight });
   const keyOf = (/** @type {any} */ r) => { const op = matchOp(spec.ops, r.method, r.path); return op ? `${op.method} ${op.path}` : `${r.method} ${r.path}`; };
@@ -74,6 +76,7 @@ export function computeChanges(rows, spec, opt = {}) {
   const only = (/** @type {number[]} */ a) => a.map((x, h) => (counts(h) ? x : 0));
   const sum = (/** @type {number[]} */ a) => only(a).reduce((x, y) => x + y, 0);
   const min = opt.minCalls ?? 50;
+  const rest = (/** @type {number[]} */ a) => a.reduce((x, y) => x + y, 0) - sum(a); // today, in hours that are not compared
   const list = [...by.values()].map((e) => {
     const b5 = avgH(e.before.e5), burst = burstOf(e.today.e5, upTo);
     return {
@@ -82,6 +85,7 @@ export function computeChanges(rows, spec, opt = {}) {
       firstErrorHour: firstBadHour(only(e.today.e5), b5),
       ...(burst.burst && !counts(burst.burstHour ?? 0) ? { burst: false } : burst),
       hourly5xx: e.today.e5,
+      ...(rest(e.today.e5) ? { e5NotCompared: rest(e.today.e5) } : {}),
       ...(e.dur5 ? { took5xx: summarizeDur(e.dur5) } : {}), // today only
       peakRps: e.today.calls.reduce((a, x) => Math.max(a, x), 0) / 3600,
     };
@@ -101,7 +105,7 @@ export function computeChanges(rows, spec, opt = {}) {
   const none = (/** @type {typeof list} */ a) => (base ? a : []);
   return {
     today, upToHour: upTo, previousDays: prevDays, comparedHours: compared,
-    totals: { calls: sum(tot.today.calls), callsBefore: sum(bCalls), e5: sum(tot.today.e5), e5Before: sum(b5) },
+    totals: { calls: sum(tot.today.calls), callsBefore: sum(bCalls), e5: sum(tot.today.e5), e5Before: sum(b5), ...(rest(tot.today.e5) ? { e5NotCompared: rest(tot.today.e5) } : {}) },
     perHour: tot.today.calls.map((c, h) => ({ hour: h, calls: c, callsBefore: bCalls[h], e5: tot.today.e5[h], e5Before: b5[h], ...(daysAt[h] ? {} : { notCompared: true }) })),
     load: { peakHour: pT.hour, peakRps: pT.calls / 3600, peakHourBefore: pB.hour, peakRpsBefore: pB.calls / 3600 },
     errorsUp: none(errorsUp), clientErrorsUp: none(clientErrorsUp), loadAndErrors: none(loadAndErrors),

@@ -188,7 +188,7 @@ const lead = (title, tiles, next, why) => el('section', { class: 'lead' }, el('h
 // 24 hours as bars; hours after the last full one have no bar (no data is not zero). The numbers are also in a table.
 function hours(values, name, upTo) {
   const v = Array.from({ length: 24 }, (_, i) => i <= upTo ? Number(values[i]) || 0 : 0), max = Math.max(...v), pk = v.indexOf(max), hh = (i) => String(i).padStart(2, '0') + ':00';
-  const ticks = [0, 6, 12, 18].filter((i) => Math.abs(i - pk) > 2).concat(pk), until = upTo < 23 ? S.dataUntil + ' ' + String(upTo).padStart(2, '0') + ':59 UTC' : '';
+  const ticks = [0, 6, 12, 18].filter((i) => Math.abs(i - pk) > 3).concat(pk), until = upTo < 23 ? S.dataUntil + ' ' + String(upTo).padStart(2, '0') + ':59 UTC' : '';
   return el('div', { class: 'chart' }, el('div', { class: 'bars', role: 'img', 'aria-label': name + ': ' + S.total + ' ' + fmt(v.reduce((a, b) => a + b, 0)) + ', ' + S.peak + ' ' + fmt(max) + ' ' + hh(pk) + ' UTC' + (until ? ', ' + until : '') }, v.map((n, i) => el('span', i === pk ? { class: 'pk' } : {}, i === pk ? el('b', {}, fmt(n)) : null, i > upTo ? null : el('i', { ...(n ? {} : { class: 'z' }), style: 'height:' + (max ? (100 * n / max).toFixed(1) : 0) + '%' })))),
     el('div', { class: 'ticks', 'aria-hidden': 'true' }, v.map((_, i) => el('span', {}, ticks.includes(i) ? (i === pk ? el('b', {}, hh(i)) : hh(i)) : ''))), until ? el('div', { class: 'small' }, until) : null);
 }
@@ -201,10 +201,12 @@ function changesLead(c) {
     return [lead(S.noBase, el('div', { class: 'tiles' }, stat('Requests today', fmt(T.calls), peakRps), stat('5xx today', fmt(T.e5), pct(T.e5, T.calls) + ' of requests', T.e5 ? 'bad' : '')), S.noBaseNext, S.noBaseWhy),
       T.e5 ? card('5xx per hour today, all endpoints (UTC)', null, hours(c.perHour.map((h) => h.e5), '5xx per hour, all endpoints', c.upToHour)) : null];
   }
-  const traffic = T.callsBefore ? stat('Traffic today', chg(T.calls, T.callsBefore), c.load ? peakRps + ', before ' + rps(c.load.peakRpsBefore) : 'vs the same hours before') : null;
-  const H = c.upToHour + 1, partial = c.comparedHours < H ? 'Only ' + c.comparedHours + ' of ' + H + ' hours are compared: the earlier days have no data for the others.' : '';
+  const H = c.upToHour + 1, partial = c.comparedHours < H ? 'Only ' + c.comparedHours + ' of ' + H + ' hours are compared: the earlier days have no data for the others.' + (T.e5NotCompared ? ' ' + fmt(T.e5NotCompared) + ' more 5xx today are in hours that were not compared.' : '') : '';
+  const inHours = partial ? ' in compared hours' : ' today';
+  const traffic = T.callsBefore ? stat('Traffic' + inHours, chg(T.calls, T.callsBefore), c.load ? peakRps + ', before ' + rps(c.load.peakRpsBefore) : 'vs the same hours before') : null;
   const x = c.errorsUp[0];
-  if (!x) return [lead('No endpoint returns clearly more 5xx' + (partial ? ' in the compared hours' : ' today'), el('div', { class: 'tiles' }, traffic), '', partial)];
+  if (!x) return [lead('No endpoint returns clearly more 5xx' + inHours, el('div', { class: 'tiles' }, traffic), '', partial),
+    T.e5NotCompared ? card('5xx per hour today, all endpoints (UTC)', null, hours(c.perHour.map((h) => h.e5), '5xx per hour, all endpoints', c.upToHour)) : null];
   // the tab is named only when this endpoint is really in it
   const texts = D.errors && !D.errors.textsLeftOut && (D.errors.endpoints || []).some((e) => e.method === x.method && (e.op || e.path) === x.path && (e.messages || []).length);
   const step = texts ? 'read its error texts in the tab "' + S.errorTexts + '".' : lists().e5.some((e) => e.m === x.method && e.p === x.path) ? 'see its status codes in the tab "' + S.e5 + '".' : D.excludedToday ? 'run the report again with --include-today to see its status codes.' : 'fetch with --errors to see the error texts.';
@@ -214,9 +216,9 @@ function changesLead(c) {
   const early = x.burst && x.firstErrorHour != null && x.firstErrorHour < x.burstHour ? '; first jump at ' + hl(x.firstErrorHour) : '';
   const title = n > 1 ? n + ' endpoints return more 5xx today. Start with ' + name : name + (x.burst ? ' had a burst of 5xx today' : ' returns more 5xx today');
   return [lead(title, el('div', { class: 'tiles' },
-    stat('5xx today', [el('span', { class: 'o' }, fmt(Math.round(x.e5Before)) + ' → '), fmt(x.e5)], 'before → today', 'bad'),
+    stat('5xx' + inHours, [el('span', { class: 'o' }, fmt(Math.round(x.e5Before)) + ' → '), fmt(x.e5)], 'before → today' + (x.e5NotCompared ? ', and ' + fmt(x.e5NotCompared) + ' in other hours' : ''), 'bad'),
     at ? stat(x.burst ? S.burstHour : S.firstJump, at.slice(0, cut), at.slice(cut + 1) + (x.burst ? ', ' + S.burst + early : '')) : null,
-    t ? stat(S.took + ' today', t.range, [t.timeout ? el('b', {}, S.timeout) : 'most of them', measured(t, x.e5)]) : null,
+    t ? stat(S.took + inHours, t.range, [t.timeout ? el('b', {}, S.timeout) : 'most of them', measured(t, x.e5)]) : null,
     traffic), at ? 'check what was released or changed just before ' + at + '.' : step, partial),
     Array.isArray(x.hourly5xx) && x.hourly5xx.some((v) => v > 0) ? card('5xx per hour today, ' + name + ' (UTC)', x.minutes || null, hours(x.hourly5xx, '5xx per hour, ' + name, c.upToHour)) : null];
 }

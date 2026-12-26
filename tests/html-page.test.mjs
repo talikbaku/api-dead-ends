@@ -116,4 +116,25 @@ test('changes: with some hours in common only those are compared', () => {
   assert.deepEqual([c.errorsUp[0].e5, c.errorsUp[0].e5Before, c.errorsUp[0].firstErrorHour], [100, 0, 12]);
   const p = open(toHtml(classify(rows, SPEC, { days: 2 }), { changes: c }));
   assert.match(p.lead.textContent, /Only 6 of 16 hours are compared/);
+  assert.match(p.lead.textContent, /100 more 5xx today are in hours that were not compared/);
+  assert.ok(p.tiles.includes('5xx in compared hours | 0 → 100 | before → today, and 100 in other hours'), p.tiles.join('\n'));
+  const r = classify(rows, SPEC, { days: 2 });
+  assert.match(toTerminal(r, { changes: c }), /only 6 of 16 hours compared.*; 100 more 5xx today in hours not compared/);
+  assert.match(toMarkdown(r, { changes: c }), /100 more 5xx today are in hours that were not compared/);
+  // the incident only in an hour that cannot be compared: said and drawn, not hidden behind "no endpoint"
+  const c2 = computeChanges(rolling(10, 39, (today, h) => (today && h === 3 ? 500 : 0)), SPEC, NOW);
+  assert.equal(c2.errorsUp.length, 0);
+  const html = toHtml(classify([], SPEC, {}), { changes: c2 }).replace("? 'changes' : 'overview', win", "? 'changes' : 'changes', win"), q = open(html);
+  assert.match(q.lead.textContent, /No endpoint returns clearly more 5xx in compared hours.*500 more 5xx today/);
+  assert.match(q.main.all('bars')[0].attrs['aria-label'], /peak 500 03:00 UTC/);
+});
+
+test('changes: an hour without rows inside the export is a real 0: a night incident is found', () => {
+  const rows = DAYS.flatMap((d, i) => Array.from({ length: 24 }, (_, h) => {
+    const n = i === 2 && h === 3 ? 500 : 0, hour = `${d}T${String(h).padStart(2, '0')}`;
+    return h >= 6 || n ? [{ method: 'POST', path: '/api/pay', calls: 100 + n, status: new Map([['200', 100], ...(n ? [['500', n]] : [])]), day: d, hour, first_seen: '', last_seen: '' }] : [];
+  }).flat());
+  const c = computeChanges(rows, SPEC, NOW);
+  assert.deepEqual([c.comparedHours, c.errorsUp[0].e5, c.errorsUp[0].e5Before, c.errorsUp[0].burstHour], [24, 500, 0, 3]);
+  assert.equal('e5NotCompared' in c.totals, false);
 });
