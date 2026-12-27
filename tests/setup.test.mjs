@@ -448,10 +448,7 @@ test('dist: one place for the npx command and the pinned MCP package; version ma
   // After tagging, a follow-up commit may add the tag's commit sha (a commit cannot hold its own sha).
   const src = JSON.parse(read('.claude-plugin/marketplace.json')).plugins[0].source;
   const { sha, ...rest } = src;
-  // Until the v0.6.0 tag exists the marketplace keeps exactly the previous release. Remove PREV when re-pinning.
-  const PREV = { ref: 'v0.5.0', sha: 'e7821a900778df3469c79c959f0c5639f6138d3c' };
-  const prevRelease = rest.ref === PREV.ref && sha === PREV.sha;
-  assert.deepEqual(rest, { source: 'github', repo: 'talikbaku/api-dead-ends', ref: prevRelease ? PREV.ref : `v${VERSION}` }, 'marketplace source pinned to the tag');
+  assert.deepEqual(rest, { source: 'github', repo: 'talikbaku/api-dead-ends', ref: `v${VERSION}` }, 'marketplace source pinned to the tag');
   if (sha !== undefined) assert.match(sha, /^[0-9a-f]{40}$/, 'sha is a full lowercase commit id');
   const { utcpManual } = await import('../src/utcp.mjs');
   assert.equal(utcpManual().manual_version, VERSION, 'UTCP manual_version');
