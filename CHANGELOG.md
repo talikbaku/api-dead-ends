@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 — 2026-12-25
+## 0.6.0 — 2026-12-27
 
 - **Upgrading from 0.5.0:** old usage tables, `errors.json` files and baselines keep working. Two results can differ on the same data: 5xx on paths outside the spec now count as server errors, and `--data-only` hides path words in every output of the run, not only in the agent JSON (`--words fold` brings them back). Going back: 0.5.0 can report a false "NEW SHADOW" on a baseline written by 0.6.0, so keep the old baseline file.
 - **Tested so far:** the new queries (request duration, two records per request) ran on local Elasticsearch 8.19 and VictoriaLogs 1.57 with synthetic data, not yet on production logs. Known limit: the double-record warning looks at the whole service, so it can stay silent when only some endpoints write two records.
